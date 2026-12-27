@@ -41,14 +41,13 @@ export async function importFile(f: File, onProgress?: (k: number, step: string)
   try { await probe(a) }
   catch (e) {
     // formatos antigos (AVI, WMV, FLV…): no computador são convertidos para uma cópia MP4
-    if (desktop && real && kind !== 'image') {
+    if (desktop && kind !== 'image') {
       const out = `${id}.mp4`
-      const probeDur = 0
-      const off = desktop.onTranscode(s => onProgress?.(probeDur, `Convertendo ${Math.floor(s)} s`))
+      const off = desktop.onTranscode(s => onProgress?.(0, `Convertendo ${Math.floor(s)} s`))
       signal?.addEventListener('abort', () => void desktop!.cancelTranscode())
-      const r = await desktop.transcode(real, out); off()
+      const r = await desktop.transcode(a.path!, out); off()
       signal?.throwIfAborted()
-      if (r.ok) { a.storage = 'app'; a.path = out; a.mime = 'video/mp4'; await probe(a); return a }
+      if (r.ok) { if (a.storage === 'app') await deleteMedia(a.path!); a.storage = 'app'; a.path = out; a.mime = 'video/mp4'; await probe(a); return a }
     }
     if (a.storage === 'app') await deleteMedia(a.path!)
     throw e instanceof UnsupportedMedia ? e : new UnsupportedMedia(`Este aparelho não consegue abrir "${f.name}".`)

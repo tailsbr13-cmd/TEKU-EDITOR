@@ -55,6 +55,7 @@ describe('legendas automáticas', () => {
   it('modo curto e palavra', () => { expect(buildCues(W('um dois três quatro cinco seis'), 'curtas').every(c => c.words.length <= 4)).toBe(true); expect(buildCues(W('a b c'), 'palavra').length).toBe(3) })
   it('janelas de fala', () => { const v = Array.from({ length: 6000 }, (_, i) => (i > 200 && i < 1000) || (i > 4000 && i < 5500) ? 1 : 0), w = speechWindows(v, 60); expect(w.length).toBe(2); expect(w[0].a).toBeCloseTo(1.76, 1); expect(w.every(x => x.b - x.a <= 28)).toBe(true) })
   it('limpa alucinações e junta pontuação', () => { expect(cleanWords([{ text: ' Legendas pela comunidade Amara.org', timestamp: [0, 1] }], { a: 0, b: 5 })).toEqual([]); expect(cleanWords([{ text: ' oi', timestamp: [0, .4] }, { text: '!', timestamp: [.4, .5] }], { a: 10, b: 12 })).toEqual([{ w: 'oi!', t0: 10, t1: 10.5 }]) })
+  it('reúne pedaços de palavra', () => expect(cleanWords([{ text: ' com', timestamp: [0, .2] }, { text: 'pleto', timestamp: [.2, .5] }, { text: ' já', timestamp: [.5, .8] }], { a: 0, b: 2 }).map(w => w.w)).toEqual(['completo', 'já']))
 })
 describe('áudio', () => {
   const sine = (f: number, amp = .5): Source => { let k = 0; return { async read(n) { const a = new Float32Array(n); for (let i = 0; i < n; i++) a[i] = amp * Math.sin(2 * Math.PI * f * k++ / SR); return [a, a.slice()] as Stereo } } }

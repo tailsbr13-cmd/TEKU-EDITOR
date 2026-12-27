@@ -22,6 +22,12 @@ jobs:
         with: { path: public/models, key: whisper-base-v1 }
       - run: npm run models && npm run build
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - name: Voz natural em português para o teste de legendas
+        run: |
+          pip install -q piper-tts; B=https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx
+          curl -sfL "$B" -o /tmp/v.onnx && curl -sfL "$B.json" -o /tmp/v.onnx.json
+          echo "Olá, tudo bem? Hoje vamos aprender a editar um vídeo completo no celular. É muito fácil e rápido." | python3 -m piper -m /tmp/v.onnx -f /tmp/v.wav
+          ffmpeg -v error -y -i /tmp/v.wav -af "adelay=1000,apad=pad_dur=1" -ar 48000 -ac 1 -c:a libopus -b:a 64k tests/e2e/voz.ogg
       - run: node tests/e2e/make-media.mjs && node tests/e2e/run.mjs web --ia
       - if: always()
         run: cat tests/e2e/out/relatorio.txt || true
@@ -95,6 +101,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && node tests/e2e/make-media.mjs
       - name: Testar no emulador
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

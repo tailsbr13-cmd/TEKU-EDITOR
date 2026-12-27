@@ -6,6 +6,8 @@ import { NoiseEngine } from './denoise'
 import { cleanWords, fullWindows, speechWindows } from './segment'
 
 export const LANGS = [['portuguese', 'Português (Brasil)'], ['english', 'Inglês'], ['spanish', 'Espanhol'], ['french', 'Francês'], ['italian', 'Italiano'], ['german', 'Alemão'], ['japanese', 'Japonês'], ['korean', 'Coreano'], ['chinese', 'Chinês'], ['russian', 'Russo'], ['arabic', 'Árabe'], ['hindi', 'Hindi']] as const
+/** idiomas escritos sem espaço entre palavras */
+export const NO_SPACE = new Set<string>(['japanese', 'chinese'])
 export const MODELS = [
   { id: 'onnx-community/whisper-base_timestamped', name: 'Rápido', note: 'Já vem no aplicativo. Funciona sem internet.' },
   { id: 'onnx-community/whisper-small_timestamped', name: 'Preciso', note: 'Baixa cerca de 250 MB uma única vez. Acerta mais, demora mais.' },
@@ -86,7 +88,7 @@ export async function transcribe(p: Project, clipId: string | null, model: strin
     if (resume.done.has(i)) continue
     const s = spans[i], audio = pcm.slice(Math.floor(s.a * 16000), Math.ceil(s.b * 16000))
     const r = await wh.call({ type: 'run', model, audio, language }, signal)
-    resume.done.set(i, cleanWords(r.chunks ?? [], s))
+    resume.done.set(i, cleanWords(r.chunks ?? [], s, !NO_SPACE.has(language)))
   }
   on('Montando as legendas', 1)
   return spans.flatMap((_, i) => resume.done.get(i) ?? []).map(w => ({ ...w, t0: w.t0 + from, t1: w.t1 + from }))

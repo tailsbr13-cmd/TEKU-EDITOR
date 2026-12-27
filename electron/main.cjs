@@ -71,7 +71,7 @@ ipcMain.handle('reveal', (_e, p) => shell.showItemInFolder(p))
 let job = null
 ipcMain.handle('transcode', (e, src, out) => new Promise(res => {
   const to = safe(out); let log = ''
-  job = spawn(ffmpeg, ['-hide_banner', '-nostdin', '-y', '-i', src, '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-g', '60', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-progress', 'pipe:1', to], { windowsHide: true })
+  job = spawn(ffmpeg, ['-hide_banner', '-nostdin', '-y', '-i', path.isAbsolute(src) ? src : safe(src), '-map', '0:v:0?', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '16', '-pix_fmt', 'yuv420p', '-g', '60', '-vf', 'scale=trunc(iw/2)*2:trunc(ih/2)*2', '-c:a', 'aac', '-b:a', '256k', '-movflags', '+faststart', '-progress', 'pipe:1', to], { windowsHide: true })
   job.stdout.on('data', d => { const m = /out_time_(?:us|ms)=(\d+)/.exec(String(d)); if (m && !e.sender.isDestroyed()) e.sender.send('transcode', +m[1] / 1e6) })
   job.stderr.on('data', d => { log = (log + d).slice(-2000) })
   const end = (ok, error) => { job = null; if (!ok) fs.rm(to, { force: true }, () => {}); res({ ok, error }) }

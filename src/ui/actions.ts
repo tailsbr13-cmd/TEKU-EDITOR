@@ -169,15 +169,15 @@ export async function autoSync() {
 const resume: Resume = { key: '', done: new Map() }
 export interface CaptionOpts { clipId: string | null; model: string; language: string; grouping: Grouping; preset: string; replace: boolean }
 export async function autoCaptions(o: CaptionOpts) {
-  const [{ transcribe }, { buildCues }] = await Promise.all([import('../ai/captions'), import('../ai/segment')])
+  const [{ transcribe, NO_SPACE }, { buildCues }] = await Promise.all([import('../ai/captions'), import('../ai/segment')])
   const src = P()
   const words = await runJob('Legendas automáticas', (on, s) => transcribe(src, o.clipId, o.model, o.language, on, s, resume)); if (!words) return
   if (!words.length) return toast('Nenhuma fala foi reconhecida neste trecho.', 'erro')
-  const cues = buildCues(words, o.grouping); let first = ''
+  const cues = buildCues(words, o.grouping, NO_SPACE.has(o.language) ? '' : ' '); let first = ''
   const a = words[0].t0, b = words.at(-1)!.t1
   commit(p => {
     if (o.replace) { p.clips = p.clips.filter(c => !c.caption || T.end(c) < a || c.start > b); T.pruneTracks(p) }
-    addCues(p, cues.map(c => ({ a: c.a, b: c.b, text: c.text, words: c.words.map(w => ({ ...w, t0: w.t0 - c.a, t1: w.t1 - c.a })) })), o.preset, id => { first ||= id })
+    addCues(p, cues.map(c => ({ a: c.a, b: c.b, text: c.text, words: NO_SPACE.has(o.language) ? undefined : c.words.map(w => ({ ...w, t0: w.t0 - c.a, t1: w.t1 - c.a })) })), o.preset, id => { first ||= id })
   })
   select(first, 'text'); player.seek(cues[0].a + 0.01); toast(`${cues.length} legendas criadas. Revise os textos antes de exportar.`)
 }

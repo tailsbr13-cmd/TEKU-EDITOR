@@ -13,12 +13,19 @@ const pixel = (f, t, x, y) => { const b = ff('-i', f, '-vf', `select=gte(t\\,${t
 const pcm = (f, a = 0, d = 99) => { const b = ff('-ss', String(a), '-t', String(d), '-i', f, '-ac', '1', '-ar', '48000', '-f', 'f32le', '-'); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~3))) }
 const rms = x => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / Math.max(1, x.length)), freq = x => { let z = 0; for (let i = 1; i < x.length; i++) if (x[i - 1] < 0 && x[i] >= 0) z++; return z * 48000 / x.length }
 const near = (a, b, tol = 26) => a.every((v, i) => Math.abs(v - b[i]) <= tol)
-let pg, app, srv, browser; const log = [], errs = []
+let pg, app, srv, browser, exe; const log = [], errs = []
 async function boot() {
   if (target === 'web') {
     srv = spawn('npx', ['vite', 'preview', '--port', '4199', '--strictPort'], { stdio: 'ignore', detached: true }); await sleep(2500)
     browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] })
     pg = await (await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true })).newPage(); await pg.goto('http://localhost:4199')
+  } else if (target.startsWith('exe:')) {
+    // abre o aplicativo instalado como o usuário abriria e conecta pela porta de depuração
+    const data = join(tmpdir(), 'teku-teste'); rmSync(data, { recursive: true, force: true })
+    exe = spawn(target.slice(4), ['--remote-debugging-port=9444', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SOFTGL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])], { env: { ...process.env, TEKU_DATA: data, TEKU_EXPORT_DIR: O, TEKU_DEBUG: '1' }, stdio: ['ignore', 'inherit', 'inherit'] })
+    for (let i = 0; !browser; i++) { await sleep(1000); browser = await chromium.connectOverCDP('http://127.0.0.1:9444').catch(e => { if (i > 60) throw e; return undefined }) }
+    for (let i = 0; !pg && i < 60; i++) { pg = browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith('teku:')); await sleep(500) }
+    if (!pg) throw new Error('janela não abriu')
   } else {
     const data = join(tmpdir(), 'teku-teste'); rmSync(data, { recursive: true, force: true })
     app = await _electron.launch({ ...(target.startsWith('exe:') ? { executablePath: target.slice(4), args: [] } : { args: ['.'] }), env: { ...process.env, TEKU_DATA: data, TEKU_EXPORT_DIR: O }, args: [...(target.startsWith('exe:') ? [] : ['.']), '--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SOFTGL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])] })
@@ -161,12 +168,12 @@ await test('duplicar, renomear, pacote .teku e excluir', async () => {
   await sleep(300); await pg.getByLabel('Opções de Renomeado').click(); const f = await take(() => pg.locator('.menu button', { hasText: 'Exportar .teku' }).click(), 'pacote'); await pg.mouse.click(700, 5); await menu('Renomeado', 'Excluir'); await pg.getByRole('button', { name: 'Excluir projeto' }).click(); await sleep(500); ok(!(await pg.getByText('Renomeado', { exact: true }).count()), 'excluído')
   const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.getByRole('button', { name: 'Abrir arquivo .teku' }).click()]); await fc.setFiles(f); await pg.waitForSelector('.tl'); await sleep(500); const q = await project(); ok(q.name === 'Renomeado' && q.clips.length === 2, 'reimportado'); ok(!(await ev(() => __teku.st().missing.length)), 'mídias'); ok(statSync(await save('teku')).size > 1000, 'exporta')
 })
-if (target !== 'web') await test('converter AVI antigo', async () => { ff('-i', join(M, 'a.mp4'), '-t', '2', '-c:v', 'mpeg4', '-c:a', 'mp2', join(M, 'velho.avi')); await fresh('Teste K'); await files(pad('Mídia'), ['velho.avi']); const c = (await project()).clips[0]; ok(c && Math.abs(c.dur - 2) < .15, 'convertido') })
+if (target !== 'web') await test('converter AVI antigo', async () => { ff('-i', join(M, 'a.mp4'), '-t', '2', '-c:v', 'mpeg4', '-c:a', 'mp2', join(M, 'velho.avi')); await fresh('Teste K'); await files(pad('Mídia'), ['velho.avi']); const c = (await project()).clips[0]; ok(c && Math.abs(c.dur - 2) < .15, 'convertido ' + c?.dur + ' ' + await ev(() => __teku.st().toasts.map(t => t.text).join())) })
 if (ia) await test('legendas automáticas em português', async () => {
   await fresh('Teste IA'); await files(pad('Mídia'), ['fala.mp4']); await sel((await project()).clips[0].id); await tool('cap'); await shot('ia-dialogo'); await pg.getByRole('button', { name: 'Gerar legendas' }).click(); await sleep(300); await idle(600000); const q = (await project()).clips.filter(c => c.caption), t = q.map(c => c.text).join(' '); log.push(`      transcrição: ${q.map(c => `[${c.start.toFixed(2)}-${(c.start + c.dur).toFixed(2)}] ${c.text}`).join(' | ')}`)
   ok(q.length >= 2, 'legendas'); ok(q.every(c => c.words?.length), 'tempo por palavra'); ok(q[0].start > .6 && q[0].start < 1.8, 'início ' + q[0].start); ok(/v[ií]deo/i.test(t) && /celular/i.test(t), t); await seek(q[0].start + .3); await sleep(600); await shot('ia-legendas'); const f = await save('legendado'); ok(statSync(f).size > 1000, 'incorporada')
 })
 await shot('final')
 log.push(`\n${pass} aprovados, ${fails.length} com falha${errs.length ? `\nErros no console: ${[...new Set(errs)].join('\n  ')}` : ''}`); console.log(log.slice(-1)[0]); writeFileSync(join(O, 'relatorio.txt'), log.join('\n'))
-await Promise.race([app?.close() ?? browser?.close(), sleep(5000)]); if (srv) try { process.kill(-srv.pid) } catch { /* fim */ }
+await Promise.race([app?.close() ?? browser?.close(), sleep(5000)]); exe?.kill(); if (srv) try { process.kill(-srv.pid) } catch { /* fim */ }
 process.exit(fails.length ? 1 : 0)
