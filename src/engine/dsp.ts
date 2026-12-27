@@ -1,0 +1,140 @@
+/** Blocos de processamento de áudio com estado, usados igualmente na prévia e na exportação. */
+export const SR = 48000
+export type Stereo = [Float32Array, Float32Array]
+export const silence = (n: number): Stereo => [new Float32Array(n), new Float32Array(n)]
+export interface Source { read(n: number): Promise<Stereo> }
+
+class Fifo {
+  l = new Float32Array(16384); r = new Float32Array(16384); len = 0
+  push([a, b]: Stereo) {
+    const need = this.len + a.length
+    if (need > this.l.length) { const n = Math.max(need, this.l.length * 2); const l = new Float32Array(n), r = new Float32Array(n); l.set(this.l.subarray(0, this.len)); r.set(this.r.subarray(0, this.len)); this.l = l; this.r = r }
+    this.l.set(a, this.len); this.r.set(b, this.len); this.len = need
+  }
+  drop(n: number) { this.l.copyWithin(0, n, this.len); this.r.copyWithin(0, n, this.len); this.len -= n }
+}
+
+const TAPS = 16, PHASES = 256
+const sincCache = new Map<number, Float32Array>()
+/** Núcleo sinc com janela; o corte acompanha a razão para evitar aliasing. */
+function sincTable(cut: number) {
+  const key = Math.round(cut * 1000); let t = sincCache.get(key)
+  if (t) return t
+  t = new Float32Array((PHASES + 1) * TAPS)
+  for (let p = 0; p <= PHASES; p++) {
+    let sum = 0
+    for (let i = 0; i < TAPS; i++) {
+      const x = i - (TAPS / 2 - 1) - p / PHASES
+      const s = x === 0 ? cut : Math.sin(Math.PI * x * cut) / (Math.PI * x)
+      const w = 0.5 + 0.5 * Math.cos(Math.PI * x / (TAPS / 2))
+      sum += t[p * TAPS + i] = Math.abs(x) >= TAPS / 2 ? 0 : s * w
+    }
+    for (let i = 0; i < TAPS; i++) t[p * TAPS + i] /= sum
+  }
+  sincCache.set(key, t); return t
+}
+/** Reamostrador: consome `step` amostras de entrada por amostra de saída. */
+export class Resampler implements Source {
+  private buf = new Fifo(); private pos = TAPS / 2 - 1; private table: Float32Array
+  constructor(private src: Source, private step: number) { this.table = sincTable(Math.min(1, 1 / step)); this.buf.push(silence(TAPS / 2 - 1)) }
+  async read(n: number): Promise<Stereo> {
+    const need = Math.ceil(this.pos + n * this.step) + TAPS
+    if (this.buf.len < need) this.buf.push(await this.src.read(Math.max(1024, need - this.buf.len)))
+    const out = silence(n), { l, r } = this.buf
+    let pos = this.pos
+    for (let k = 0; k < n; k++) {
+      const i = Math.floor(pos), ph = Math.round((pos - i) * PHASES) * TAPS, b = i - (TAPS / 2 - 1)
+      let a = 0, c = 0
+      for (let j = 0; j < TAPS; j++) { const h = this.table[ph + j]; a += l[b + j] * h; c += r[b + j] * h }
+      out[0][k] = a; out[1][k] = c; pos += this.step
+    }
+    const cut = Math.floor(pos) - (TAPS / 2 - 1)
+    if (cut > 0) { this.buf.drop(cut); pos -= cut }
+    this.pos = pos
+    return out
+  }
+}
+/** Mudança de andamento sem alterar o tom (WSOLA). tempo 2 = duas vezes mais rápido. */
+export class Stretcher implements Source {
+  private static N = 2048; private static H = 1024; private static S = 480
+  private buf = new Fifo(); private at = 0; private natural = 0; private first = true
+  private tail: Stereo = silence(Stretcher.H); private out = new Fifo(); private win: Float32Array
+  constructor(private src: Source, private tempo: number) {
+    this.win = Float32Array.from({ length: Stretcher.N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / Stretcher.N))
+  }
+  private async frame() {
+    const { N, H, S } = Stretcher
+    const target = Math.round(this.at)
+    const need = Math.max(target + S, this.natural) + N + 1
+    if (this.buf.len < need) this.buf.push(await this.src.read(Math.max(4096, need - this.buf.len)))
+    const { l, r } = this.buf
+    let pos = target
+    if (!this.first) {
+      const score = (p: number, st: number) => {
+        let xy = 0, yy = 1e-9
+        for (let i = 0; i < H; i += st) { const a = l[this.natural + i] + r[this.natural + i], b = l[p + i] + r[p + i]; xy += a * b; yy += b * b }
+        return xy / Math.sqrt(yy)
+      }
+      let best = -Infinity; const lo = Math.max(0, target - S), hi = target + S
+      for (let p = lo; p <= hi; p += 8) { const s = score(p, 8); if (s > best) { best = s; pos = p } }
+      const c = pos; best = -Infinity
+      for (let p = Math.max(lo, c - 8); p <= Math.min(hi, c + 8); p++) { const s = score(p, 4); if (s > best) { best = s; pos = p } }
+    }
+    const o = silence(H), nt = silence(H)
+    for (let ch = 0; ch < 2; ch++) {
+      const b = ch ? r : l
+      for (let i = 0; i < H; i++) {
+        o[ch][i] = this.first ? b[pos + i] : this.tail[ch][i] + b[pos + i] * this.win[i]
+        nt[ch][i] = b[pos + H + i] * this.win[H + i]
+      }
+    }
+    this.tail = nt; this.first = false; this.out.push(o)
+    this.natural = pos + H; this.at += H * this.tempo
+    const cut = Math.min(this.natural, Math.floor(this.at) - S) - 1
+    if (cut > 8192) { this.buf.drop(cut); this.natural -= cut; this.at -= cut }
+  }
+  async read(n: number): Promise<Stereo> {
+    while (this.out.len < n) await this.frame()
+    const res: Stereo = [this.out.l.slice(0, n), this.out.r.slice(0, n)]
+    this.out.drop(n); return res
+  }
+}
+/** Combina velocidade e tom em uma cadeia. */
+export function varispeed(src: Source, speed: number, semitones: number, keepPitch: boolean): Source {
+  const p = Math.pow(2, semitones / 12) * (keepPitch ? 1 : speed), tempo = speed / p
+  let s = src
+  if (Math.abs(tempo - 1) > 1e-3) s = new Stretcher(s, tempo)
+  if (Math.abs(p - 1) > 1e-3) s = new Resampler(s, p)
+  return s
+}
+
+/** Equalizador de 5 bandas (RBJ). */
+export class Equalizer {
+  private f: { c: number[]; z: Float64Array }[]
+  constructor(gains: number[], freqs: number[]) {
+    this.f = gains.flatMap((g, i) => Math.abs(g) < 0.05 ? [] : [{ c: biquad(i === 0 ? 'low' : i === gains.length - 1 ? 'high' : 'peak', freqs[i], g), z: new Float64Array(4) }])
+  }
+  process([l, r]: Stereo) {
+    for (const { c: [b0, b1, b2, a1, a2], z } of this.f) for (let ch = 0; ch < 2; ch++) {
+      const x = ch ? r : l; let z1 = z[ch * 2], z2 = z[ch * 2 + 1]
+      for (let i = 0; i < x.length; i++) { const v = x[i], y = b0 * v + z1; z1 = b1 * v - a1 * y + z2; z2 = b2 * v - a2 * y; x[i] = y }
+      z[ch * 2] = z1; z[ch * 2 + 1] = z2
+    }
+  }
+}
+function biquad(type: 'low' | 'high' | 'peak', f: number, gain: number) {
+  const A = Math.pow(10, gain / 40), w = 2 * Math.PI * f / SR, cs = Math.cos(w), sn = Math.sin(w)
+  let b0, b1, b2, a0, a1, a2
+  if (type === 'peak') {
+    const al = sn / (2 * 0.9); b0 = 1 + al * A; b1 = -2 * cs; b2 = 1 - al * A; a0 = 1 + al / A; a1 = -2 * cs; a2 = 1 - al / A
+  } else {
+    const q = 2 * Math.sqrt(A) * (sn / 2 * Math.SQRT2), s = type === 'low' ? 1 : -1
+    b0 = A * ((A + 1) - s * (A - 1) * cs + q); b1 = s * 2 * A * ((A - 1) - s * (A + 1) * cs); b2 = A * ((A + 1) - s * (A - 1) * cs - q)
+    a0 = (A + 1) + s * (A - 1) * cs + q; a1 = -s * 2 * ((A - 1) + s * (A + 1) * cs); a2 = (A + 1) + s * (A - 1) * cs - q
+  }
+  return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
+}
+/** Limitador suave: transparente até 0,8 e nunca passa de 1. */
+export function limit(x: Float32Array) {
+  for (let i = 0; i < x.length; i++) { const v = x[i], a = Math.abs(v); if (a > 0.8) x[i] = Math.sign(v) * (0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2)) }
+}

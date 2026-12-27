@@ -1,0 +1,109 @@
+import type { Project } from '../core/types'
+import { projectDur } from '../core/timeline'
+import { Compositor } from './compositor'
+import { PreviewProvider } from './providers'
+import { SR } from './dsp'
+
+const CHUNK = 9600 // 0,2 s
+class RemoteMixer {
+  private w = new Worker(new URL('./mixer.worker.ts', import.meta.url), { type: 'module' }); private n = 0; private sent: Project | null = null
+  private wait = new Map<number, (v: [Float32Array, Float32Array]) => void>()
+  constructor() { this.w.onmessage = e => { if (e.data.warn) console.warn('áudio', e.data.warn); const f = this.wait.get(e.data.id); this.wait.delete(e.data.id); f?.([e.data.l, e.data.r]) } }
+  render(p: Project, from: number, n: number) {
+    const id = ++this.n, project = p === this.sent ? undefined : p; this.sent = p
+    return new Promise<[Float32Array, Float32Array]>(r => { this.wait.set(id, r); this.w.postMessage({ id, project, from, n }) })
+  }
+  reset() { this.w.postMessage({ reset: true }) }
+}
+/** Reprodução da prévia. O relógio é o do áudio, para o som nunca falhar. */
+export class Player {
+  playing = false; time = 0; level = 0
+  onTime?: (t: number) => void; onState?: (playing: boolean) => void; onError?: (m: string) => void
+  private comp?: Compositor; private prov = new PreviewProvider(() => this.invalidate())
+  private ctx?: AudioContext; private master?: GainNode; private mixer = new RemoteMixer(); private started = false
+  private t0 = 0; private c0 = 0; private next = 0; private raf = 0; private dirty = false; private run = 0
+  private sources = new Set<AudioBufferSourceNode>(); private levels: { at: number; v: number }[] = []
+  constructor(private getProject: () => Project | null) {}
+
+  attach(canvas: HTMLCanvasElement) {
+    this.comp?.dispose(); this.comp = undefined
+    try { this.comp = new Compositor(canvas, true) } catch (e) { this.onError?.((e as Error).message) }
+    canvas.addEventListener('webglcontextrestored', () => this.invalidate())
+    this.invalidate()
+  }
+  resize(w: number, h: number) { const c = this.comp?.canvas; if (c && (c.width !== w || c.height !== h)) { c.width = w; c.height = h; this.draw() } }
+  invalidate() { if (this.playing || this.dirty) return; this.dirty = true; requestAnimationFrame(() => { this.dirty = false; if (!this.playing) this.draw() }) }
+  private draw() {
+    const p = this.getProject(); if (!p || !this.comp) return
+    const d = projectDur(p), t = Math.min(this.time, Math.max(0, d - 0.5 / p.fps))
+    this.prov.sync(p, t, this.playing)
+    try { this.comp.render(p, t, this.prov) } catch (e) { console.error(e) }
+  }
+  /** Garante que a prévia do instante atual está pronta (usado em capturas). */
+  async settle(ms = 4000) {
+    const end = performance.now() + ms, p = this.getProject()
+    while (p && performance.now() < end) { this.draw(); const t = Math.min(this.time, projectDur(p) - 0.5 / p.fps); if (this.prov.settled(p, t)) break; await new Promise(r => setTimeout(r, 25)) }
+    this.draw()
+  }
+  seek(t: number, notify = true) {
+    const p = this.getProject(); if (!p) return
+    this.time = Math.min(projectDur(p), Math.max(0, t))
+    if (this.playing) { this.stopAudio(); this.startAudio() }
+    if (notify) this.onTime?.(this.time)
+    this.invalidate()
+  }
+  async play() {
+    const p = this.getProject(); if (!p || this.playing) return
+    const d = projectDur(p); if (d <= 0) return
+    if (this.time >= d - 0.05) this.time = 0
+    if (!this.ctx) { this.ctx = new AudioContext({ sampleRate: SR, latencyHint: 'interactive' }); this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination) }
+    if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume(), new Promise(r => setTimeout(r, 1000))])
+    this.playing = true; this.onState?.(true)
+    this.startAudio(); this.loop()
+  }
+  private startAudio() {
+    this.run++; this.started = false
+    this.t0 = this.time; this.c0 = 0; this.next = Math.round(this.time * SR)
+    void this.fill(this.run)
+  }
+  private async fill(run: number) {
+    // mantém ~0,8 s de som pronto à frente
+    while (this.playing && run === this.run) {
+      const c = this.ctx!, p = this.getProject()
+      const ahead = this.started ? this.c0 + (this.next / SR - this.t0) - c.currentTime : 0
+      if (!p || ahead > 0.8) { await new Promise(r => setTimeout(r, 60)); continue }
+      const from = this.next; this.next += CHUNK
+      const [l, r] = await this.mixer.render(p, from, CHUNK)
+      if (run !== this.run || !this.playing) return
+      const b = c.createBuffer(2, CHUNK, SR); b.copyToChannel(l as Float32Array<ArrayBuffer>, 0); b.copyToChannel(r as Float32Array<ArrayBuffer>, 1)
+      const at = this.c0 + from / SR - this.t0
+      // o relógio só parte quando o primeiro som está pronto; se o aparelho atrasar, ele espera em vez de cortar
+      if (!this.started) { this.started = true; this.c0 = c.currentTime + 0.1 }
+      else if (at < c.currentTime) this.c0 += c.currentTime - at + 0.15
+      const s = c.createBufferSource(); s.buffer = b; s.connect(this.master!); s.onended = () => this.sources.delete(s)
+      const when = this.c0 + from / SR - this.t0
+      s.start(when); this.sources.add(s)
+      let pk = 0; for (let i = 0; i < CHUNK; i += 8) pk = Math.max(pk, Math.abs(l[i]), Math.abs(r[i]))
+      this.levels.push({ at: when, v: pk })
+    }
+  }
+  private stopAudio() { this.run++; this.sources.forEach(s => { try { s.stop() } catch { /* já parou */ } }); this.sources.clear(); this.levels = [] }
+  private loop = () => {
+    if (!this.playing) return
+    const p = this.getProject(); if (!p) return this.pause()
+    const now = this.ctx!.currentTime
+    if (this.started) this.time = Math.max(this.time, this.t0 + now - this.c0)
+    while (this.levels.length > 1 && this.levels[1].at <= now) this.levels.shift()
+    this.level = this.levels[0]?.v ?? 0
+    if (this.time >= projectDur(p)) { this.time = projectDur(p); this.pause(); this.onTime?.(this.time); return }
+    this.draw(); this.onTime?.(this.time)
+    this.raf = requestAnimationFrame(this.loop)
+  }
+  pause() {
+    if (!this.playing) return
+    this.playing = false; cancelAnimationFrame(this.raf); this.stopAudio(); this.level = 0; this.onState?.(false); this.invalidate()
+  }
+  toggle() { if (this.playing) this.pause(); else void this.play() }
+  setMonitor(v: number) { if (this.master) this.master.gain.value = v }
+  dispose() { this.pause(); this.mixer.reset(); this.prov.dispose(); this.comp?.dispose(); void this.ctx?.close() }
+}

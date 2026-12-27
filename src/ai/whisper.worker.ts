@@ -1,0 +1,33 @@
+/** Reconhecimento de fala Whisper executado no próprio aparelho (ONNX Runtime). */
+import { env, pipeline, type AutomaticSpeechRecognitionPipeline } from '@huggingface/transformers'
+env.allowLocalModels = true
+env.localModelPath = new URL('/models/', self.location.origin).href
+env.allowRemoteModels = true
+env.useBrowserCache = typeof caches !== 'undefined'
+const wasm = env.backends.onnx.wasm!
+wasm.wasmPaths = new URL('/ort/', self.location.origin).href
+wasm.numThreads = self.crossOriginIsolated ? Math.max(1, Math.min(6, Math.floor(navigator.hardwareConcurrency / 2))) : 1
+wasm.proxy = false
+let pipe: AutomaticSpeechRecognitionPipeline | null = null, loaded = ''
+self.onmessage = async (e: MessageEvent<{ id: number; type: 'load' | 'run'; model: string; audio?: Float32Array; language?: string }>) => {
+  const { id, type, model } = e.data
+  try {
+    if (loaded !== model) {
+      await pipe?.dispose(); pipe = null
+      const files = new Map<string, { l: number; t: number }>()
+      pipe = await pipeline('automatic-speech-recognition', model, {
+        device: 'wasm', dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },
+        progress_callback: (p: { status: string; file?: string; loaded?: number; total?: number }) => {
+          if (p.status !== 'progress' || !p.file || !p.total) return
+          files.set(p.file, { l: p.loaded ?? 0, t: p.total }); let l = 0, t = 0; files.forEach(f => { l += f.l; t += f.t })
+          self.postMessage({ id, progress: l / t, bytes: t })
+        },
+      }) as AutomaticSpeechRecognitionPipeline
+      loaded = model
+    }
+    if (type === 'load') { self.postMessage({ id, ok: true }); return }
+    const r = await pipe!(e.data.audio!, { language: e.data.language, task: 'transcribe', return_timestamps: 'word', num_beams: 1, max_new_tokens: 430 } as never)
+    const o = (Array.isArray(r) ? r[0] : r) as { text: string; chunks?: unknown }
+    self.postMessage({ id, ok: true, text: o.text, chunks: o.chunks ?? [] })
+  } catch (err) { self.postMessage({ id, error: String((err as Error)?.message ?? err) }) }
+}

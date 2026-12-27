@@ -1,0 +1,273 @@
+import type { Asset, Clip, Project } from '../core/types'
+import { clipFromAsset, newClip, newEffect, style0, uid } from '../core/factory'
+import * as T from '../core/timeline'
+import { importFile, kindOf, assetBlob } from '../media/assets'
+import { deleteMedia, desktop, mediaWriter, openExport, saveBlob, saveMedia } from '../media/platform'
+import { applyPreset } from '../core/presets'
+import { decodeText, parseSrt, toSrt } from '../core/srt'
+import { clock, commit, flush, player, runJob, st, toast } from './store'
+import { covers, PcmStream } from '../engine/audio'
+import { exportProject, FORMATS, type ExportSettings, type ExportStats } from '../engine/exporter'
+import type { Grouping } from '../ai/segment'
+import type { Resume } from '../ai/captions'
+import { loadFonts } from './fonts'
+
+const P = () => st().project!
+export const selected = () => T.getClip(P(), st().sel)
+export const select = (id: string | null, tool: string | null = null) => st().set({ sel: id, tool, sheet: null })
+const at = () => T.snapFrame(clock.t, P().fps)
+
+export function pickFiles(accept: string, multiple = true) {
+  return new Promise<File[]>(res => {
+    const i = document.createElement('input'); i.type = 'file'; i.accept = accept; i.multiple = multiple; i.style.display = 'none'
+    document.body.append(i)
+    const end = (f: File[]) => { i.remove(); res(f) }
+    i.onchange = () => end([...(i.files ?? [])]); i.addEventListener('cancel', () => end([])); i.click()
+  })
+}
+export type Dest = 'main' | 'layer' | 'audio' | 'auto'
+/** Importa arquivos e coloca na linha do tempo. */
+export async function importFiles(files: File[], dest: Dest, time = at()) {
+  const srt = files.filter(f => /\.(srt|vtt)$/i.test(f.name)); for (const f of srt) await importSrt(f)
+  const proj = files.find(f => /\.teku$/i.test(f.name)); if (proj) toast('Projetos .teku são abertos na tela inicial.', 'erro')
+  files = files.filter(f => !/\.(srt|vtt|teku)$/i.test(f.name)); if (!files.length) return
+  const pid = P().id
+  const assets = await runJob(files.length > 1 ? `Importando ${files.length} arquivos` : 'Importando arquivo', async (on, signal) => {
+    const out: Asset[] = []
+    for (const [i, f] of files.entries()) {
+      signal.throwIfAborted(); on(f.name, i / files.length)
+      try { out.push(await importFile(f, (k, s) => on(`${s}: ${f.name}`, (i + k) / files.length), signal)) }
+      catch (e) { if (signal.aborted) throw e; toast((e as Error).message, 'erro') }
+    }
+    return out
+  })
+  if (!assets?.length || st().project?.id !== pid) return
+  let last = ''
+  commit(p => {
+    p.assets.push(...assets)
+    const vis = assets.filter(a => a.kind !== 'audio'), aud = assets.filter(a => a.kind === 'audio')
+    if (dest === 'layer' && T.mainClips(p).length) { let t = time; for (const a of vis) { const c = clipFromAsset(a, p.imageDur); c.tf.scale = 0.5; last = T.addLayer(p, c, t); t += c.dur } }
+    else if (dest === 'audio') for (const a of vis.filter(a => a.hasAudio)) aud.push(a)
+    else if (vis.length) { const cs = vis.map(a => clipFromAsset(a, p.imageDur)); T.insertMain(p, cs, time); last = cs[0].id }
+    let t = time
+    for (const a of aud) { const c = newClip('audio', { assetId: a.id, name: a.name, dur: a.dur }); last = T.addLayer(p, c, t); t += c.dur }
+  })
+  if (last) select(last)
+}
+export async function addMedia(dest: Dest, accept: string) { const f = await pickFiles(accept); if (f.length) await importFiles(f, dest) }
+
+export function addText(text = 'Seu texto') {
+  const c = newClip('text', { text, name: 'Texto', dur: 4, style: style0() }); let id = ''
+  commit(p => { id = T.addLayer(p, c, at()) }); select(id, 'text')
+}
+export function addEffect(id: string, name: string, region: boolean) { const c = newEffect(id, name, region); let n = ''; commit(p => { n = T.addLayer(p, c, at()) }); select(n, 'effect') }
+
+export function split() {
+  const p = P(), t = at(); let c = selected()
+  if (!c || t <= c.start || t >= T.end(c)) c = T.mainClips(p).filter(x => t > x.start && t < T.end(x)).at(-1)
+  if (!c) return toast('Coloque o marcador sobre um clipe para dividir.', 'erro')
+  let r: string | null = null; const id = c.id
+  commit(d => { r = T.splitClip(d, id, t) })
+  if (r) select(r); else toast('Muito perto da borda para dividir.', 'erro')
+}
+export function trimTo(edge: 'l' | 'r') { const c = selected(), t = at(); if (!c || t <= c.start || t >= T.end(c)) return toast('Selecione um clipe e coloque o marcador sobre ele.', 'erro'); commit(p => T.trimClip(p, c.id, edge, t)); if (edge === 'l' && T.isMain(P(), c)) player.seek(T.getClip(P(), c.id)!.start) }
+export function remove() { const id = st().sel; if (!id) return; commit(p => T.deleteClips(p, [id])); select(null) }
+export function duplicate() { const id = st().sel; if (!id) return; let n: string | null = null; commit(p => { n = T.duplicateClip(p, id) }); if (n) select(n) }
+export function edit(fn: (c: Clip, p: Project) => void, key = '') { const id = st().sel; if (id) commit(p => { const c = T.getClip(p, id); if (c) fn(c, p) }, key && key + id) }
+export function transform(patch: Partial<Clip['tf']>, key = 'tf') { edit(c => T.setTransform(c, patch, clock.t - c.start), key) }
+export function toggleKey() {
+  edit(c => {
+    const t = Math.min(c.dur, Math.max(0, clock.t - c.start)), k = T.keyNear(c, t)
+    if (k) { if (c.keys.length === 1) c.tf = T.transformAt(c, t); c.keys = c.keys.filter(x => Math.abs(x.t - k.t) > 1e-6) }
+    else { c.keys.push({ ...T.transformAt(c, t), t, ease: 'inout' }); c.keys.sort((a, b) => a.t - b.t) }
+  })
+}
+export function extractAudio() { const id = st().sel!; let n: string | null = null; commit(p => { n = T.extractAudio(p, id) }); if (n) { select(n); toast('Som separado em uma trilha própria.') } else toast('Este clipe não tem som.', 'erro') }
+export async function freeze() {
+  const c = selected(); if (!c || c.type !== 'video') return
+  const t = Math.min(T.end(c) - 1 / P().fps, Math.max(c.start, at())), a = T.getAsset(P(), c.assetId)!
+  const { grabFrame } = await import('../engine/derive')
+  const img = await runJob('Congelando quadro', () => grabFrame(a, T.sourceTime(c, t))); if (!img) return
+  let n: string | null = null; commit(p => { p.assets.push(img); n = T.insertFreeze(p, c.id, t, img.id, 2) }); if (n) select(n)
+}
+export async function reverse() {
+  const c = selected(); if (!c || !T.isTimed(c)) return
+  if (c.reversed) {
+    edit(x => { const r = x.reversed!; x.assetId = r.assetId; x.in = Math.max(0, r.in + r.len - (x.in + x.dur * x.speed)); delete x.reversed; delete x.denoise }); return
+  }
+  const a = T.getAsset(P(), c.assetId)!, from = c.in, len = c.dur * c.speed
+  const { reverseMedia } = await import('../engine/derive')
+  const r = await runJob('Invertendo o clipe', (on, s) => reverseMedia(a, from, Math.min(a.dur, from + len), k => on('Gerando cópia invertida', k), s)); if (!r) return
+  commit(p => { const x = T.getClip(p, c.id); if (!x) return; p.assets.push(r); x.reversed = { assetId: a.id, in: from, len }; x.assetId = r.id; x.in = 0; x.dur = Math.min(x.dur, r.dur / x.speed); delete x.denoise })
+  toast('Clipe invertido.')
+}
+export async function replaceMedia(accept: string) {
+  const c = selected(); if (!c) return; const [f] = await pickFiles(accept, false); if (!f) return
+  const a = await runJob('Substituindo mídia', on => importFile(f, (k, s) => on(s, k))); if (!a) return
+  commit(p => {
+    const x = T.getClip(p, c.id); if (!x) return
+    if ((x.type === 'audio') !== (a.kind === 'audio') && !(x.type === 'audio' && a.hasAudio)) { toast('Escolha um arquivo do mesmo tipo.', 'erro'); return }
+    p.assets.push(a); x.assetId = a.id; x.name = a.name; delete x.reversed; delete x.denoise; x.in = 0
+    if (x.type !== 'audio') x.type = a.kind
+    if (a.kind !== 'image') x.dur = Math.min(x.dur, a.dur / x.speed)
+    T.relayout(p)
+  })
+}
+export async function relink(assetId: string) {
+  const a = T.getAsset(P(), assetId)!; if (!desktop) return
+  const r = await desktop.relink(a.name); if (!r) return
+  commit(p => { const x = T.getAsset(p, assetId)!; x.path = r.path; x.size = r.size })
+  st().set({ missing: st().missing.filter(x => x !== assetId) }); location.reload()
+}
+
+/* ---------- ruído ---------- */
+export async function denoise(ids: string[], amount: number) {
+  const todo = ids.map(id => T.getClip(P(), id)!).filter(c => c && T.hasAudio(P(), c)); if (!todo.length) return toast('Este clipe não tem som.', 'erro')
+  const { denoiseMedia } = await import('../ai/denoise')
+  const made = await runJob(todo.length > 1 ? `Removendo ruído de ${todo.length} clipes` : 'Removendo ruído', async (on, signal) => {
+    const out = new Map<string, Asset>(), fresh: Asset[] = []
+    for (const [i, c] of todo.entries()) {
+      const a = T.getAsset(P(), c.assetId)!
+      let d = [...P().assets, ...fresh].find(x => x.denoiseOf?.id === a.id && covers(x, c))
+      if (!d) {
+        // arquivos longos: trata só o trecho usado, com folga para ajustes de corte
+        const whole = a.dur < 900, from = whole ? 0 : Math.max(0, c.in - 30), to = whole ? a.dur : Math.min(a.dur, c.in + c.dur * c.speed + 30)
+        d = await denoiseMedia(a, from, to, k => on('Separando a voz do ruído', (i + k) / todo.length), signal); fresh.push(d)
+      }
+      out.set(c.id, d)
+    }
+    return { out, fresh }
+  })
+  if (!made) return
+  commit(p => { p.assets.push(...made.fresh); for (const [id, d] of made.out) { const c = T.getClip(p, id); if (c) c.denoise = { on: true, amount, assetId: d.id, in: d.denoiseOf!.in } } })
+  toast('Ruído reduzido. Compare com o original no painel.')
+}
+
+/** Alinha o áudio selecionado com o som do vídeo pela semelhança das ondas. */
+export async function autoSync() {
+  const p = P(), a = selected(); if (!a) return
+  const v = p.clips.filter(c => c.type === 'video' && T.hasAudio(p, c) && c.start < T.end(a) + 10 && T.end(c) > a.start - 10).sort((x, y) => Math.min(T.end(y), T.end(a)) - Math.max(y.start, a.start) - (Math.min(T.end(x), T.end(a)) - Math.max(x.start, a.start)))[0]
+  if (!v) return toast('Não há vídeo com som perto deste áudio.', 'erro')
+  const r = await runJob('Sincronizando com o vídeo', async (on, sig) => {
+    const env = async (c: Clip) => {
+      const s = new PcmStream(T.getAsset(p, c.assetId)!, c.in), n = Math.floor(Math.min(120, c.dur * c.speed) * 100), e = new Float32Array(n); let prev = 0
+      for (let i = 0; i < n; i++) { const [l] = await s.read(480); let q = 0; for (const x of l) q += x * x; const v = Math.log(1e-5 + q / 480); e[i] = i ? Math.max(0, v - prev) : 0; prev = v; if (i % 500 === 0) { sig.throwIfAborted(); on('Comparando os sons', i / n) } }
+      s.close(); return e
+    }
+    const x = await env(v), y = await env(a); let best = -1, lag = 0, sum = 0, cnt = 0
+    for (let d = -y.length + 100; d < x.length - 100; d++) { let xy = 0, xx = 1e-9, yy = 1e-9; for (let i = Math.max(0, -d); i < y.length && i + d < x.length; i++) { xy += x[i + d] * y[i]; xx += x[i + d] ** 2; yy += y[i] ** 2 } const ov = Math.min(y.length, x.length - d) - Math.max(0, -d), s = xy / Math.sqrt(xx * yy) * Math.min(1, ov / 300); sum += s; cnt++; if (s > best) { best = s; lag = d } }
+    return { lag: lag / 100, ok: best > 0.25 && best > (sum / cnt) * 2 }
+  })
+  if (!r) return
+  if (!r.ok) return toast('Os sons não parecem ser da mesma gravação. Ajuste manualmente.', 'erro')
+  const start = v.start + r.lag / v.speed
+  commit(d => { const c = T.getClip(d, a.id)!; if (start < 0) { c.in += -start * c.speed; c.dur += start; T.moveClip(d, a.id, 0, c.trackId) } else T.moveClip(d, a.id, start, c.trackId) })
+  toast('Áudio sincronizado.')
+}
+
+/* ---------- legendas ---------- */
+const resume: Resume = { key: '', done: new Map() }
+export interface CaptionOpts { clipId: string | null; model: string; language: string; grouping: Grouping; preset: string; replace: boolean }
+export async function autoCaptions(o: CaptionOpts) {
+  const [{ transcribe }, { buildCues }] = await Promise.all([import('../ai/captions'), import('../ai/segment')])
+  const src = P()
+  const words = await runJob('Legendas automáticas', (on, s) => transcribe(src, o.clipId, o.model, o.language, on, s, resume)); if (!words) return
+  if (!words.length) return toast('Nenhuma fala foi reconhecida neste trecho.', 'erro')
+  const cues = buildCues(words, o.grouping); let first = ''
+  const a = words[0].t0, b = words.at(-1)!.t1
+  commit(p => {
+    if (o.replace) { p.clips = p.clips.filter(c => !c.caption || T.end(c) < a || c.start > b); T.pruneTracks(p) }
+    addCues(p, cues.map(c => ({ a: c.a, b: c.b, text: c.text, words: c.words.map(w => ({ ...w, t0: w.t0 - c.a, t1: w.t1 - c.a })) })), o.preset, id => { first ||= id })
+  })
+  select(first, 'text'); player.seek(cues[0].a + 0.01); toast(`${cues.length} legendas criadas. Revise os textos antes de exportar.`)
+}
+function addCues(p: Project, cues: { a: number; b: number; text: string; words?: Clip['words'] }[], preset: string, each?: (id: string) => void) {
+  let track = p.tracks.find(t => t.kind === 'text' && !t.locked && p.clips.some(c => c.trackId === t.id && c.caption))?.id
+  if (!track) { const t = { id: uid(), kind: 'text' as const, name: 'Legendas', muted: false, hidden: false, locked: false }; T.addTrack(p, t); track = t.id }
+  for (const q of cues) {
+    const c = newClip('text', { caption: true, name: 'Legenda', text: q.text, dur: Math.max(T.MIN_DUR, q.b - q.a), words: q.words, style: style0() })
+    c.tf.y = p.h > p.w ? 0.24 : 0.36; applyPreset(c, preset); each?.(T.addLayer(p, c, q.a, track))
+  }
+  T.pruneTracks(p)
+}
+export async function importSrt(f: File) {
+  const cues = parseSrt(decodeText(await f.arrayBuffer())); if (!cues.length) return toast(`"${f.name}" não tem legendas válidas.`, 'erro')
+  let first = ''; commit(p => addCues(p, cues, 'limpo', id => { first ||= id })); select(first); toast(`${cues.length} legendas importadas.`)
+}
+export function addCaption() { let id = ''; commit(p => addCues(p, [{ a: at(), b: at() + 2, text: 'Nova legenda' }], 'limpo', x => { id = x })); select(id, 'text') }
+export async function exportSrt() { try { const s = toSrt(P().clips); if (!s) return toast('Não há legendas para exportar.', 'erro'); const r = await saveBlob(new Blob([s], { type: 'application/x-subrip' }), `${P().name}.srt`, 'application/x-subrip'); toast(`Legendas salvas em ${r.where}`, 'ok', r) } catch (e) { if ((e as Error).name !== 'AbortError') toast((e as Error).message, 'erro') } }
+/** Copia aparência, posição e animação da legenda selecionada para todas as outras. */
+export function styleToAll() { const c = selected(); if (!c) return; commit(p => p.clips.forEach(x => { if (x.caption && x.id !== c.id) { x.style = structuredClone(c.style); x.tf = { ...c.tf }; x.animIn = { ...c.animIn }; x.animOut = { ...c.animOut }; x.animLoop = { ...c.animLoop }; x.keys = [] } })); toast('Estilo aplicado a todas as legendas.') }
+
+/* ---------- saída ---------- */
+export async function captureFrame() {
+  if (!P().clips.length) return
+  await player.settle(); const c = document.querySelector<HTMLCanvasElement>('#preview')!
+  const b = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png')); if (!b) return
+  try { const r = await saveBlob(b, `${P().name} ${clock.t.toFixed(2).replace('.', '_')}s.png`, 'image/png'); toast(`Quadro salvo em ${r.where}`, 'ok', r) } catch (e) { if ((e as Error).name !== 'AbortError') toast((e as Error).message, 'erro') }
+}
+export async function exportVideo(s: ExportSettings, srt: boolean): Promise<ExportStats | undefined> {
+  const p = P(), f = FORMATS.find(x => x.id === s.format)!; player.pause(); await flush(); await loadFonts(p)
+  return runJob('Exportando', async (on, signal) => {
+    const sink = await openExport(p.name, f.ext, f.mime, k => on('Salvando na galeria', k)); if (!sink) throw new DOMException('', 'AbortError')
+    try {
+      const t0 = performance.now()
+      const stats = await exportProject(p, s, sink.writable, (k, fps) => {
+        const left = k > 0.02 ? (performance.now() - t0) / k * (1 - k) / 1000 : 0
+        on(`${Math.round(k * 100)}%${fps ? ` · ${fps.toFixed(0)} quadros/s` : ''}${left > 1 ? ` · faltam ${left > 90 ? Math.ceil(left / 60) + ' min' : Math.ceil(left) + ' s'}` : ''}`, k)
+      }, signal)
+      const r = await sink.finish()
+      toast(`Exportado em ${r.where}`, 'ok', r); if (srt) await exportSrt()
+      return stats
+    } catch (e) { await sink.abort().catch(() => {}); throw e }
+  })
+}
+/** Pacote .teku: projeto e mídias em um único arquivo, para backup ou outro aparelho. */
+export async function packProject(p: Project) {
+  const { ZipWriter, BlobReader, TextReader, configure } = await import('@zip.js/zip.js'); configure({ useWebWorkers: false })
+  await runJob('Exportando projeto', async (on, signal) => {
+    const sink = await openExport(p.name, 'teku', 'application/zip', k => on('Salvando', k)); if (!sink) throw new DOMException('', 'AbortError')
+    const w = sink.writable.getWriter(); let pos = 0
+    try {
+      const z = new ZipWriter(new WritableStream<Uint8Array>({ write: async d => { await w.write({ type: 'write', data: d as Uint8Array<ArrayBuffer>, position: pos }); pos += d.byteLength } }), { level: 0, signal })
+      const used = new Set(p.clips.flatMap(c => [c.assetId, c.denoise?.assetId, c.reversed?.assetId]).concat(p.fonts.map(f => f.assetId)))
+      const assets = p.assets.filter(a => used.has(a.id)), out: Project = { ...p, assets: assets.map(a => ({ ...a, storage: 'app', path: `${a.id}.${(a.path!.split('.').pop() ?? 'bin').toLowerCase()}` })) }
+      await z.add('projeto.json', new TextReader(JSON.stringify(out)))
+      for (const [i, a] of assets.entries()) await z.add(`media/${out.assets[i].path}`, new BlobReader(await assetBlob(a)), { onprogress: async (n: number, m: number) => on(a.name, (i + n / m) / assets.length) })
+      await z.close(); await w.close().catch(() => {}); const r = await sink.finish(); toast(`Projeto salvo em ${r.where}`, 'ok', r)
+    } catch (e) { await sink.abort().catch(() => {}); throw e }
+  })
+}
+export async function unpackProject(f: File): Promise<Project | undefined> {
+  const { ZipReader, BlobReader, TextWriter, configure } = await import('@zip.js/zip.js'); configure({ useWebWorkers: false })
+  return runJob('Abrindo projeto', async (on, signal) => {
+    const z = new ZipReader(new BlobReader(f)), files = (await z.getEntries()).filter(e => !e.directory), made: string[] = []
+    try {
+      const pj = files.find(e => e.filename === 'projeto.json'); if (!pj || pj.directory) throw new Error('Este arquivo não é um projeto do TEKU EDITOR.')
+      const p = JSON.parse(await pj.getData!(new TextWriter())) as Project
+      if (p.version !== 1 || !Array.isArray(p.clips) || !Array.isArray(p.tracks) || !Array.isArray(p.assets)) throw new Error('Projeto incompatível ou corrompido.')
+      p.id = uid(); p.created = p.updated = Date.now()
+      const ids = new Map(p.assets.map(a => [a.id, uid()]))
+      for (const [i, a] of p.assets.entries()) {
+        const e = files.find(x => x.filename === `media/${a.path}`); const ext = /\.([a-z0-9]{1,5})$/i.exec(a.path ?? '')?.[1] ?? 'bin'
+        a.id = ids.get(a.id)!; a.storage = 'app'; a.path = `${a.id}.${ext}`; if (a.denoiseOf) a.denoiseOf.id = ids.get(a.denoiseOf.id) ?? a.denoiseOf.id
+        if (!e || e.directory) continue
+        const w = await mediaWriter(a.path); made.push(a.path)
+        await e.getData!(new WritableStream<Uint8Array>({ write: d => w.write(d) }), { signal, onprogress: async (n: number, m: number) => on(a.name, (i + n / m) / p.assets.length) }); await w.close()
+      }
+      const m = (x?: string) => (x && ids.get(x)) || x
+      for (const c of p.clips) { c.assetId = m(c.assetId); if (c.denoise) c.denoise.assetId = m(c.denoise.assetId)!; if (c.reversed) c.reversed.assetId = m(c.reversed.assetId)! }
+      p.fonts.forEach(x => { x.assetId = m(x.assetId)! })
+      return p
+    } catch (e) { for (const x of made) await deleteMedia(x); throw e }
+  })
+}
+export async function addFont() {
+  const [f] = await pickFiles('.ttf,.otf,.woff,.woff2,font/*', false); if (!f) return
+  const family = f.name.replace(/\.[^.]+$/, '').replace(/["\\]/g, '')
+  try { await new FontFace(family, await f.arrayBuffer()).load() } catch { return toast('Arquivo de fonte inválido.', 'erro') }
+  const id = uid(), path = `${id}.${f.name.split('.').pop()}`; await saveMedia(path, f)
+  commit(p => { p.assets.push({ id, kind: 'image', name: f.name, size: f.size, storage: 'app', path, mime: 'font/ttf', dur: 0, w: 0, h: 0, fps: 0, hasAudio: false }); p.fonts.push({ family, assetId: id }) })
+  edit(c => { c.style!.font = family })
+}
+export { kindOf }

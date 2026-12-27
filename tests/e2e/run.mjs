@@ -1,0 +1,172 @@
+// Teste ponta a ponta: usa a interface real, exporta arquivos e confere o resultado com ffmpeg/ffprobe.
+// node tests/e2e/run.mjs [web|electron|exe:<caminho>|cdp:<url>] [--ia]
+import { chromium, _electron } from 'playwright-core'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { tmpdir } from 'node:os'
+const target = process.argv[2] ?? 'web', ia = process.argv.includes('--ia'), M = resolve('tests/e2e/media'), O = resolve('tests/e2e/out')
+rmSync(O, { recursive: true, force: true }); mkdirSync(O, { recursive: true })
+const sleep = ms => new Promise(r => setTimeout(r, ms)), ff = (...a) => execFileSync('ffmpeg', ['-v', 'error', '-y', ...a], { maxBuffer: 1 << 28 })
+const probe = f => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,width,height,nb_read_frames,r_frame_rate,duration:format=duration,format_name', '-of', 'json', f]))
+const pixel = (f, t, x, y) => { const b = ff('-i', f, '-vf', `select=gte(t\\,${t - 0.001}),crop=4:4:${x}:${y},scale=1:1:flags=area`, '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'); return [...b.subarray(0, 3)] }
+const pcm = (f, a = 0, d = 99) => { const b = ff('-ss', String(a), '-t', String(d), '-i', f, '-ac', '1', '-ar', '48000', '-f', 'f32le', '-'); return new Float32Array(b.buffer.slice(b.byteOffset, b.byteOffset + (b.length & ~3))) }
+const rms = x => Math.sqrt(x.reduce((s, v) => s + v * v, 0) / Math.max(1, x.length)), freq = x => { let z = 0; for (let i = 1; i < x.length; i++) if (x[i - 1] < 0 && x[i] >= 0) z++; return z * 48000 / x.length }
+const near = (a, b, tol = 26) => a.every((v, i) => Math.abs(v - b[i]) <= tol)
+let pg, app, srv, browser; const log = [], errs = []
+async function boot() {
+  if (target === 'web') {
+    srv = spawn('npx', ['vite', 'preview', '--port', '4199', '--strictPort'], { stdio: 'ignore', detached: true }); await sleep(2500)
+    browser = await chromium.launch({ executablePath: process.env.CHROME ?? '/usr/bin/google-chrome', args: ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--autoplay-policy=no-user-gesture-required', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] })
+    pg = await (await browser.newContext({ viewport: { width: 1366, height: 768 }, acceptDownloads: true })).newPage(); await pg.goto('http://localhost:4199')
+  } else {
+    const data = join(tmpdir(), 'teku-teste'); rmSync(data, { recursive: true, force: true })
+    app = await _electron.launch({ ...(target.startsWith('exe:') ? { executablePath: target.slice(4), args: [] } : { args: ['.'] }), env: { ...process.env, TEKU_DATA: data, TEKU_EXPORT_DIR: O }, args: [...(target.startsWith('exe:') ? [] : ['.']), '--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SOFTGL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])] })
+    pg = await app.firstWindow()
+  }
+  pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type() === 'error' && errs.push(m.text().slice(0, 300)))
+  await pg.waitForFunction(() => window.__teku, null, { timeout: 60000 })
+}
+const ev = (f, a) => pg.evaluate(f, a)
+const idle = (ms = 180000) => pg.waitForFunction(() => { const j = __teku.st().job; if (j?.error) throw new Error(j.title + ': ' + j.error); return !j }, null, { timeout: ms, polling: 100 })
+const shot = n => pg.screenshot({ path: join(O, n + '.png') })
+async function files(click, names) { const [fc] = await Promise.all([pg.waitForEvent('filechooser'), click()]); await fc.setFiles(names.map(n => join(M, n))); await sleep(150); await idle() }
+const pad = n => () => pg.locator('.pad', { hasText: n }).click(), tool = id => pg.locator(`[data-tool=${id}]`).click()
+const project = () => ev(() => JSON.parse(JSON.stringify(__teku.st().project))), seek = t => ev(t => __teku.player.seek(t), t)
+const sel = (id, tool = null) => ev(([i, t]) => __teku.actions.select(i, t), [id, tool])
+const patch = (id, src) => ev(([i, s]) => __teku.commit(p => { new Function('c', 'p', s)(p.clips.find(c => c.id === i), p) }), [id, src])
+async function fresh(name, ratio) {
+  if (await ev(() => !!__teku.st().project)) { await sel(null); await pg.getByLabel('Voltar', { exact: true }).click() }
+  await pg.getByRole('button', { name: 'Novo projeto' }).click(); await pg.getByLabel('Nome', { exact: true }).fill(name); if (ratio) await pg.locator('.ratios button', { hasText: ratio }).click()
+  await pg.getByRole('button', { name: 'Criar projeto' }).click(); await pg.waitForSelector('.tl')
+}
+/** Exporta pelo diálogo real e devolve o caminho do arquivo. */
+async function save(name, { format = 'mp4', res = '480p', fps, before } = {}) {
+  await sel(null); await pg.getByLabel('Exportar', { exact: true }).click(); await pg.getByLabel('Formato', { exact: true }).selectOption(format)
+  const d = pg.getByRole('dialog'); if (!['wav', 'mp3', 'm4a'].includes(format)) { await d.getByRole('radio', { name: res, exact: true }).click(); if (fps) await d.getByRole('radio', { name: String(fps), exact: true }).click() }
+  if (before) await before(d)
+  const b = d.getByRole('button', { name: 'Exportar' }); await pg.waitForFunction(() => { const x = [...document.querySelectorAll('.modal footer .main')].at(-1); return x && !x.disabled }, null, { timeout: 15000 })
+  return take(() => b.click(), name)
+}
+async function take(click, name) {
+  if (target === 'web') { const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 300000 }), click()]); const f = join(O, name + '.' + dl.suggestedFilename().split('.').pop()); await dl.saveAs(f); await idle(); return f }
+  const t = new Set(readdirSync(O)); await click(); await sleep(200); await idle(300000)
+  const n = readdirSync(O).filter(x => !t.has(x) && !x.endsWith('.parcial'))[0] ?? readdirSync(O).filter(x => !x.endsWith('.png')).sort((a, b) => statSync(join(O, b)).mtimeMs - statSync(join(O, a)).mtimeMs)[0], e = n.split('.').pop(), to = join(O, `${name}.${e}`); if (join(O, n) !== to) renameSync(join(O, n), to); return to
+}
+let pass = 0; const fails = []
+const ok = (c, m) => { if (!c) throw new Error(m) }
+const only = process.argv.find(x => x.startsWith('--so='))?.slice(5)
+async function test(n, f) { if (only && !new RegExp(only).test(n)) return; const t = Date.now(); try { await f(); pass++; log.push(`ok    ${n} (${((Date.now() - t) / 1000).toFixed(1)} s)`) } catch (e) { fails.push(n); log.push(`FALHA ${n}: ${e.message.split('\n').slice(0, 4).join(' / ')}`); await shot('falha-' + fails.length).catch(() => {}); await ev(() => { __teku.st().job?.cancel?.(); __teku.st().set({ sheet: null }) }).catch(() => {}) } console.log(log.at(-1)) }
+
+await boot(); let P, a, b
+await test('importar vídeos, foto, camada e música', async () => {
+  await fresh('Teste A'); await files(pad('Mídia'), ['a.mp4', 'b.mp4', 'foto.png']); P = await project()
+  ok(P.clips.map(c => c.type).join() === 'video,video,image', 'tipos'); ok(Math.abs(P.clips[0].dur - 6) < .05 && P.assets[1].w === 720 && P.assets[1].h === 1280, 'metadados'); [a, b] = P.clips
+  await sel(null); await seek(0); await files(pad('Áudio'), ['musica.mp3']); ok((await project()).tracks.at(-1).kind === 'audio', 'trilha')
+})
+await test('reproduzir com áudio e relógio correto', async () => { await seek(0); await pg.getByLabel('Reproduzir').click(); await sleep(2500); const t = await ev(() => [__teku.clock.t, __teku.player.level]); await pg.getByLabel('Pausar').click(); ok(t[0] > 1.6 && t[0] < 3.2, `relógio ${t[0]}`); ok(t[1] > .05, `nível ${t[1]}`) })
+await test('exportar MP4 e conferir quadros, cor e som', async () => {
+  const f = await save('a'), i = probe(f), v = i.streams.find(s => s.codec_type === 'video'), s = i.streams.find(s => s.codec_type === 'audio')
+  ok(v.codec_name === 'h264' && v.width === 854 && v.height === 480, `${v.codec_name} ${v.width}x${v.height}`); ok(+v.nb_read_frames === 420, `quadros ${v.nb_read_frames}`); ok(s && Math.abs(+s.duration - 14) < .1, 'duração do som')
+  ok(near(pixel(f, 1, 60, 200), [255, 0, 0], 40), 'vermelho ' + pixel(f, 1, 60, 200)); ok(near(pixel(f, 12, 427, 240), [32, 96, 255], 20), 'foto ' + pixel(f, 12, 427, 240)); ok(rms(pcm(f, 0, 1)) > .05, 'som')
+})
+await test('dividir, desfazer, refazer, juntar, excluir', async () => {
+  await sel(a.id); await seek(2); await pg.keyboard.press('s'); ok((await project()).clips.filter(c => c.type === 'video').length === 3, 'dividir'); await pg.keyboard.press('Control+z'); ok((await project()).clips.filter(c => c.type === 'video').length === 2, 'desfazer')
+  await pg.keyboard.press('Control+y'); await sel(a.id); await tool('join'); ok((await project()).clips.filter(c => c.type === 'video').length === 2, 'juntar'); await sel(b.id); await pg.keyboard.press('Control+d'); await pg.keyboard.press('Delete'); ok((await project()).clips.filter(c => c.type === 'video').length === 2, 'duplicar/excluir')
+})
+await test('arrastar borda e reordenar com o mouse', async () => {
+  await seek(5); await sel(a.id); const h = await pg.locator('.tl-clip.on [data-edge=r]').boundingBox(); await pg.mouse.move(h.x + 6, h.y + 20); await pg.mouse.down(); await pg.mouse.move(h.x - 54, h.y + 20, { steps: 6 }); await pg.mouse.up()
+  let q = await project(); ok(Math.abs(q.clips[0].dur - 5) < .15, 'aparar ' + q.clips[0].dur); await pg.keyboard.press('Control+z'); ok(Math.abs((await project()).clips[0].dur - 6) < .01, 'um passo de desfazer')
+  await sel(null); const c = await pg.locator(`[data-clip="${b.id}"]`).boundingBox(); await pg.mouse.move(c.x + 100, c.y + 30); await pg.mouse.down(); await pg.mouse.move(c.x - 250, c.y + 32, { steps: 10 }); await pg.mouse.up(); q = await project(); ok(q.clips[0].id === b.id, 'ordem'); await pg.keyboard.press('Control+z')
+})
+await test('velocidade, câmera lenta e tom', async () => {
+  await fresh('Teste B'); await files(pad('Mídia'), ['a.mp4']); const c = (await project()).clips[0]; await sel(c.id); await tool('speed'); await pg.locator('.chips button', { hasText: /^2x$/ }).click(); ok(Math.abs((await project()).clips[0].dur - 3) < .05, 'duração')
+  let f = await save('vel2', { fps: 30 }); ok(+probe(f).streams[0].nb_read_frames === 90, 'quadros'); ok(Math.abs(freq(pcm(f, .5, 2)) - 440) < 15, 'tom mantido ' + freq(pcm(f, .5, 2)))
+  await patch(c.id, 'c.keepPitch=false'); f = await save('vel2t', { format: 'wav' }); ok(Math.abs(freq(pcm(f, .5, 2)) - 880) < 15, 'tom acompanha'); await sel(c.id, 'speed'); await pg.locator('.chips button', { hasText: /^0,5x$/ }).click(); ok(Math.abs((await project()).clips[0].dur - 12) < .1, 'lenta')
+})
+await test('inverter vídeo', async () => {
+  await fresh('Teste C'); await files(pad('Mídia'), ['a.mp4']); await sel((await project()).clips[0].id)
+  const n = await save('dir'); await sel((await project()).clips[0].id); await tool('rev'); await sleep(200); await idle(); const r = await save('inv')
+  const fr = (f, t) => ff('-ss', String(t), '-i', f, '-frames:v', '1', '-vf', 'scale=160:90', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'), df = (x, y) => x.reduce((s, v, i) => s + Math.abs(v - y[i]), 0) / x.length
+  const same = df(fr(r, 1), fr(n, 4.95)), other = df(fr(r, 1), fr(n, 1)); ok(same < other * .6, `diferença ${same.toFixed(1)} x ${other.toFixed(1)}`); ok(Math.abs(+probe(r).format.duration - 6) < .1, 'duração')
+  await sel((await project()).clips[0].id); await tool('rev'); ok(!(await project()).clips[0].reversed, 'desinverter')
+})
+await test('congelar quadro, separar som, capturar foto', async () => {
+  await seek(2); await sel((await project()).clips[0].id); await tool('freeze'); await sleep(200); await idle(); let q = await project(); ok(q.clips.length === 3 && q.clips[1].type === 'image' && Math.abs(q.clips[1].dur - 2) < .01, 'congelar'); await sel(q.clips[0].id); await tool('ext'); q = await project(); ok(q.clips.some(c => c.type === 'audio') && q.clips[0].muted, 'som')
+  const f = await take(() => pg.getByLabel('Salvar quadro como foto').click(), 'foto'); ok(statSync(f).size > 5000, 'png')
+})
+await test('chroma key e camada (Picture-in-Picture)', async () => {
+  await fresh('Teste D'); await files(pad('Mídia'), ['foto.png']); await sel(null); await seek(0); await files(pad('Camada'), ['green.mp4']); const c = (await project()).clips.at(-1); ok(c.tf.scale === .5, 'pip'); let f = await save('pip'); ok(near(pixel(f, 1, 300, 160), [0, 208, 64], 30), 'verde ' + pixel(f, 1, 300, 160))
+  await sel(c.id); await tool('chroma'); await pg.locator('.toggle', { hasText: 'Remover cor' }).click(); f = await save('chroma'); ok(near(pixel(f, 1, 300, 160), [32, 96, 255], 20), 'fundo ' + pixel(f, 1, 300, 160)); ok(near(pixel(f, 1, 427, 240), [255, 0, 0], 40), 'objeto ' + pixel(f, 1, 427, 240))
+})
+await test('keyframes, opacidade, rotação e recorte', async () => {
+  const c = (await project()).clips.at(-1); await sel(c.id); await seek(0); await pg.keyboard.press('k'); await seek(2); await ev(() => __teku.actions.transform({ x: .3, opacity: .5 })); ok((await project()).clips.at(-1).keys.length === 2, 'pontos')
+  const f = await save('kf'); ok(near(pixel(f, 2, 427 + 256, 240), [144, 48, 128], 40), 'meio opaco ' + pixel(f, 2, 683, 240)); ok(near(pixel(f, 2, 427, 240), [32, 96, 255], 20), 'saiu do lugar')
+})
+await test('todos os filtros, efeitos, transições, animações e mesclagens desenham', async () => {
+  await fresh('Teste E'); await files(pad('Mídia'), ['a.mp4', 'b.mp4']); const [x, y] = (await project()).clips
+  const names = await ev(async () => { const s = []; const grab = async () => { await __teku.player.settle(3000); const c = document.querySelector('#preview'), o = new OffscreenCanvas(48, 27); const g = o.getContext('2d'); g.drawImage(c, 0, 0, 48, 27); return g.getImageData(0, 0, 48, 27).data }; window.__grab = grab; return s })
+  void names; await pg.waitForTimeout(500)
+  const diff = (p, q) => { let s = 0; for (let i = 0; i < p.length; i++) s += Math.abs(p[i] - q[i]); return s / p.length }, grab = async () => Array.from(await ev(async () => Array.from(await window.__grab())))
+  await seek(3); const base = await grab(), dead = []
+  for (const id of ['vivo', 'cinema', 'tarde', 'gelo', 'sertao', 'mata', 'neon', 'filme', 'pastel', 'noite', 'sepia', 'pb', 'noir']) { await patch(x.id, `c.filter.id='${id}'`); if (diff(base, await grab()) < 1) dead.push(id) }
+  await patch(x.id, "c.filter.id='none'")
+  for (const k of ['brightness', 'contrast', 'saturation', 'temp', 'tint', 'highlights', 'shadows', 'vignette', 'blur', 'mosaic']) { await patch(x.id, `c.adj.${k}=${k === 'saturation' ? -.7 : .7}`); if (diff(base, await grab()) < .3) dead.push(k); await patch(x.id, `c.adj.${k}=0`) }
+  await ev(() => __teku.actions.addEffect('mosaic', 'x', false)); let e = (await project()).clips.at(-1)
+  await patch(e.id, 'c.start=2;c.dur=3;c.effect.amount=.8'); await seek(2.12)
+  await patch(e.id, "c.effect.id='negative';c.effect.amount=0"); const b2 = await grab()
+  for (const id of ['mosaic', 'blur', 'zoomblur', 'glitch', 'rgb', 'shake', 'pulse', 'vhs', 'grain', 'wave', 'mirror', 'flash', 'leak', 'vignette', 'edges', 'poster', 'negative']) { await patch(e.id, `c.effect.id='${id}';c.effect.amount=.9`); if (diff(b2, await grab()) < .4) dead.push('fx ' + id) }
+  await ev(i => { __teku.actions.select(i); __teku.actions.remove() }, e.id)
+  for (const id of ['fade', 'black', 'white', 'slideL', 'slideR', 'slideU', 'slideD', 'wipe', 'clock', 'circle', 'zoom', 'spin', 'blur', 'pixel', 'glitch', 'blinds']) { await patch(y.id, `c.trans={type:'${id}',dur:1};c.start=5`); await seek(5.4); const g = await grab(); if (g.every((v, i) => i % 4 === 3 || v < 8)) dead.push('tr ' + id); if (diff(base, g) < 1) dead.push('tr ' + id) }
+  await patch(y.id, 'delete c.trans;c.start=6'); await ev(() => { __teku.player.seek(1); __teku.actions.addText('TEKU') }); const t = (await project()).clips.at(-1).id; await seek(2.7); const bt = await grab()
+  for (const id of ['pulse', 'float', 'swing', 'shake', 'blink', 'spin']) { await patch(t, `c.animLoop={id:'${id}',dur:1.31}`); if (diff(bt, await grab()) < .02) dead.push('loop ' + id) } await patch(t, "c.animLoop.id='none'")
+  await seek(1.12); const bi = await grab(); for (const id of ['fade', 'up', 'down', 'left', 'right', 'zoom', 'shrink', 'pop', 'spin', 'type']) { await patch(t, `c.animIn={id:'${id}',dur:1}`); if (diff(bi, await grab()) < .05) dead.push('in ' + id) } await patch(t, "c.animIn.id='none'")
+  for (const id of ['multiply', 'screen', 'overlay', 'add', 'darken', 'lighten', 'difference', 'softlight']) { await patch(t, `c.blend='${id}';c.style.color='#808080';c.style.shadow.on=false`); const g = await grab(); if (diff(bi, g) < .05) dead.push('blend ' + id) }
+  ok(!dead.length, 'sem efeito visível: ' + dead.join(', '))
+})
+await test('prévia e exportação mostram a mesma imagem', async () => {
+  await fresh('Teste F'); await files(pad('Mídia'), ['a.mp4']); await ev(() => { __teku.player.seek(0); __teku.actions.addText('Igual') }); await seek(2); await ev(() => __teku.player.settle()); await sleep(200); const A = Buffer.from((await ev(() => document.querySelector('#preview').toDataURL('image/png'))).split(',')[1], 'base64'); writeFileSync(join(O, 'previa.png'), A)
+  const f = await save('igual', { before: d => d.getByRole('radio', { name: 'Máxima' }).click() }), r = (...i) => ff(...i, '-vf', 'scale=320:180', '-frames:v', '1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'), x = r('-i', join(O, 'previa.png')), y = r('-ss', '2', '-i', f); const d = x.reduce((s, v, i) => s + Math.abs(v - y[i]), 0) / x.length; ok(d < 6, 'diferença média ' + d.toFixed(2))
+})
+await test('formatos e resoluções', async () => {
+  await fresh('Teste G', '9:16'); await files(pad('Mídia'), ['foto.png']); await sel(null); await seek(0); await files(pad('Áudio'), ['musica.mp3']); await patch((await project()).clips[0].id, 'c.dur=1'); await patch((await project()).clips.find(c => c.type === 'audio').id, 'c.dur=1')
+  const none = [], done = []
+  for (const [format, res, w, h] of [['mp4', '720p', 720, 1280], ['mp4', '1080p', 1080, 1920], ['mp4', '2K', 1440, 2560], ['mp4', '4K', 2160, 3840], ['webm', '480p', 480, 854], ['mov', '480p', 480, 854], ['av1', '480p', 480, 854], ['hevc', '480p', 480, 854], ['m4a'], ['mp3'], ['wav']]) {
+    await pg.getByLabel('Exportar', { exact: true }).click(); await sleep(600); const off = await pg.locator(`option[value=${format}]`).evaluate(o => o.disabled); await pg.keyboard.press('Escape'); if (off) { none.push(format); continue }
+    const f = await save(`fmt-${format}-${res ?? ''}`, { format, res }), i = probe(f), v = i.streams.find(s => s.codec_type === 'video'); if (w) ok(v.width === w && v.height === h && +v.nb_read_frames === 30, `${format} ${res}: ${JSON.stringify(v)}`); ok(i.streams.some(s => s.codec_type === 'audio'), format + ' sem som'); done.push(format + (res ? ' ' + res : ''))
+  }
+  log.push(`      formatos: ${done.join(', ')}${none.length ? `; sem codificador neste ambiente: ${none.join(', ')}` : ''}`)
+})
+await test('cancelar exportação', async () => { await fresh('Teste H'); await files(pad('Mídia'), ['a.mp4']); await pg.getByLabel('Exportar', { exact: true }).click(); await sleep(800); await pg.getByRole('dialog').getByRole('button', { name: 'Exportar' }).click(); await pg.waitForFunction(() => __teku.st().job?.k > .02, null, { timeout: 60000 }); await pg.locator('.job').getByRole('button', { name: 'Cancelar' }).click(); await idle(); ok(!readdirSync(O).some(f => f.endsWith('.parcial')), 'arquivo parcial') })
+await test('SRT: importar, editar, estilo em todas, exportar', async () => {
+  writeFileSync(join(M, 'l.srt'), '1\n00:00:00,500 --> 00:00:02,000\nPrimeira legenda\n\n2\n00:00:02,500 --> 00:00:04,000\nSegunda ação\n'); await sel(null); await pad('Legendas')(); await files(() => pg.getByRole('button', { name: 'Importar SRT' }).click(), ['l.srt']); let q = (await project()).clips.filter(c => c.caption); ok(q.length === 2, 'quantidade')
+  await sel(q[0].id, 'text'); await pg.locator('textarea').fill('Texto corrigido'); await sel(q[0].id, 'preset'); await pg.locator('.presets button', { hasText: 'Impacto' }).click(); await sel(q[0].id); await tool('all'); q = (await project()).clips.filter(c => c.caption); ok(q[1].style.font === 'Anton' && q[0].text === 'Texto corrigido', 'estilo'); const f = await take(() => tool('srt'), 'legendas'); ok(readFileSync(f, 'utf8').includes('00:00:02,500 --> 00:00:04,000\r\nSegunda ação'), 'srt')
+})
+await test('remover ruído preservando a voz', async () => {
+  await fresh('Teste I'); await files(pad('Mídia'), ['fala.mp4']); const c = (await project()).clips[0], raw = pcm(await save('ruido0', { format: 'wav' })); await sel(c.id); await tool('noise'); await pg.getByRole('button', { name: 'Remover ruído' }).click(); await sleep(200); await idle(); ok((await project()).clips[0].denoise?.on, 'ligado'); await patch(c.id, 'c.denoise.amount=1')
+  const cl = pcm(await save('ruido1', { format: 'wav' })), voz = pcm(join(M, 'voz.wav')), S = 48000, seg = (x, a, b) => x.slice(a * S, b * S), db = x => 20 * Math.log10(rms(x) + 1e-9)
+  let best = 0, lag = 0; const w = seg(voz, 1.2, 5), corr = o => { let xy = 0, xx = 0, yy = 0; for (let i = 0; i < w.length; i += 3) { const v = cl[1.2 * S + i + o] ?? 0; xy += v * w[i]; xx += v * v; yy += w[i] * w[i] } return xy / Math.sqrt(xx * yy) }
+  for (let o = -1600; o <= 1600; o += 4) { const s = corr(o); if (s > best) { best = s; lag = o } }
+  const red = db(seg(raw, .2, .85)) - db(seg(cl, .2, .85)), snr = db(seg(cl, 1.2, 5)) - db(seg(raw, 1.2, 5)); log.push(`      ruído no silêncio: -${red.toFixed(1)} dB; voz: ${snr.toFixed(1)} dB; semelhança com a voz limpa ${best.toFixed(3)}; desvio ${lag} amostras`)
+  ok(red > 15, 'redução ' + red); ok(best > .85, 'voz ' + best); await sel(c.id, 'noise'); await pg.getByRole('radio', { name: 'Original' }).click(); ok(!(await project()).clips[0].denoise.on, 'comparar')
+})
+await test('sincronizar áudio externo', async () => { await sel(null); await seek(3); await files(pad('Áudio'), ['voz.wav']); await tool('sync'); await pg.getByRole('button', { name: 'Sincronizar com o vídeo' }).click(); await sleep(200); await idle(); const s = (await project()).clips.find(c => c.type === 'audio'); ok(Math.abs(s.start) < .04, 'início ' + s.start) })
+await test('gravar narração', async () => { await fresh('Teste J'); await files(pad('Mídia'), ['foto.png']); await sel(null); await seek(0); await pad('Narração')(); await pg.getByLabel('Começar a gravar').click(); await sleep(2500); await pg.getByLabel('Parar gravação').click(); await sleep(500); await idle(); const n = (await project()).clips.find(c => c.type === 'audio'); ok(n && n.dur > 1.5, 'duração ' + n?.dur) })
+await test('salvar, recuperar após fechamento e manter projetos', async () => {
+  await sleep(900); const id = (await project()).id; await pg.reload(); await pg.waitForFunction(() => window.__teku); await pg.getByRole('button', { name: 'Continuar' }).click(); await pg.waitForSelector('.tl'); const q = await project(); ok(q.id === id && q.clips.length === 2, 'recuperado'); await sleep(800); const f = await save('rec'); ok(statSync(f).size > 1000, 'exporta depois de reabrir')
+})
+await test('duplicar, renomear, pacote .teku e excluir', async () => {
+  await sel(null); await pg.getByLabel('Voltar', { exact: true }).click(); const menu = async (n, i) => { await pg.getByLabel(`Opções de ${n}`, { exact: true }).click(); await pg.locator('.menu button', { hasText: i }).click() }
+  await menu('Teste J', 'Duplicar'); await menu('Teste J (cópia)', 'Renomear'); await pg.getByLabel('Nome', { exact: true }).fill('Renomeado'); await pg.getByRole('button', { name: 'Renomear' }).click(); await pg.getByText('Renomeado').waitFor()
+  await sleep(300); await pg.getByLabel('Opções de Renomeado').click(); const f = await take(() => pg.locator('.menu button', { hasText: 'Exportar .teku' }).click(), 'pacote'); await pg.mouse.click(700, 5); await menu('Renomeado', 'Excluir'); await pg.getByRole('button', { name: 'Excluir projeto' }).click(); await sleep(500); ok(!(await pg.getByText('Renomeado', { exact: true }).count()), 'excluído')
+  const [fc] = await Promise.all([pg.waitForEvent('filechooser'), pg.getByRole('button', { name: 'Abrir arquivo .teku' }).click()]); await fc.setFiles(f); await pg.waitForSelector('.tl'); await sleep(500); const q = await project(); ok(q.name === 'Renomeado' && q.clips.length === 2, 'reimportado'); ok(!(await ev(() => __teku.st().missing.length)), 'mídias'); ok(statSync(await save('teku')).size > 1000, 'exporta')
+})
+if (target !== 'web') await test('converter AVI antigo', async () => { ff('-i', join(M, 'a.mp4'), '-t', '2', '-c:v', 'mpeg4', '-c:a', 'mp2', join(M, 'velho.avi')); await fresh('Teste K'); await files(pad('Mídia'), ['velho.avi']); const c = (await project()).clips[0]; ok(c && Math.abs(c.dur - 2) < .15, 'convertido') })
+if (ia) await test('legendas automáticas em português', async () => {
+  await fresh('Teste IA'); await files(pad('Mídia'), ['fala.mp4']); await sel((await project()).clips[0].id); await tool('cap'); await shot('ia-dialogo'); await pg.getByRole('button', { name: 'Gerar legendas' }).click(); await sleep(300); await idle(600000); const q = (await project()).clips.filter(c => c.caption), t = q.map(c => c.text).join(' '); log.push(`      transcrição: ${q.map(c => `[${c.start.toFixed(2)}-${(c.start + c.dur).toFixed(2)}] ${c.text}`).join(' | ')}`)
+  ok(q.length >= 2, 'legendas'); ok(q.every(c => c.words?.length), 'tempo por palavra'); ok(q[0].start > .6 && q[0].start < 1.8, 'início ' + q[0].start); ok(/v[ií]deo/i.test(t) && /celular/i.test(t), t); await seek(q[0].start + .3); await sleep(600); await shot('ia-legendas'); const f = await save('legendado'); ok(statSync(f).size > 1000, 'incorporada')
+})
+await shot('final')
+log.push(`\n${pass} aprovados, ${fails.length} com falha${errs.length ? `\nErros no console: ${[...new Set(errs)].join('\n  ')}` : ''}`); console.log(log.slice(-1)[0]); writeFileSync(join(O, 'relatorio.txt'), log.join('\n'))
+await Promise.race([app?.close() ?? browser?.close(), sleep(5000)]); if (srv) try { process.kill(-srv.pid) } catch { /* fim */ }
+process.exit(fails.length ? 1 : 0)

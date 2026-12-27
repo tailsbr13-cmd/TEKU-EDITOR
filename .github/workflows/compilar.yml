@@ -1,0 +1,113 @@
+name: Compilar TEKU EDITOR
+on:
+  push: { branches: [main], tags: ['v*'] }
+  pull_request:
+  workflow_dispatch:
+permissions: { contents: read }
+concurrency: { group: compilar-${{ github.ref }}, cancel-in-progress: true }
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+      - run: npm run typecheck && npm test
+      - uses: actions/cache@v4
+        with: { path: public/models, key: whisper-base-v1 }
+      - run: npm run models && npm run build
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
+      - run: node tests/e2e/make-media.mjs && node tests/e2e/run.mjs web --ia
+      - if: always()
+        run: cat tests/e2e/out/relatorio.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: relatorio-navegador, path: tests/e2e/out }
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - run: npm ci
+      - uses: actions/cache@v4
+        with: { path: public/models, key: whisper-base-v1, enableCrossOsArchive: true }
+      - run: npm run models
+      - run: npm run dist:win
+        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
+      - uses: actions/upload-artifact@v4
+        with: { name: TEKU-EDITOR-Windows, path: release/*.exe, compression-level: 0, if-no-files-found: error }
+      - name: Instalar e testar o .exe
+        shell: bash
+        run: |
+          choco install ffmpeg -y --no-progress > /dev/null
+          export PATH="$PATH:/c/ProgramData/chocolatey/bin"
+          node tests/e2e/make-media.mjs
+          MSYS_NO_PATHCONV=1 "$(ls release/*Instalador.exe)" /S /currentuser
+          EXE="$(cygpath -w "$LOCALAPPDATA")\\Programs\\teku-editor\\TEKU EDITOR.exe"
+          for i in $(seq 60); do [ -f "$EXE" ] && break; EXE="$(find "$(cygpath "$LOCALAPPDATA")/Programs" -name 'TEKU EDITOR.exe' 2>/dev/null | head -1)"; [ -n "$EXE" ] && EXE="$(cygpath -w "$EXE")"; sleep 2; done
+          echo "Instalado em $EXE"; sleep 8
+          node tests/e2e/run.mjs "exe:$EXE" --ia
+        env: { SOFTGL: '1' }
+      - if: always()
+        shell: bash
+        run: cat tests/e2e/out/relatorio.txt || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: relatorio-windows, path: tests/e2e/out }
+
+  android:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22, cache: npm }
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21, cache: gradle }
+      - run: npm ci
+        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
+      - uses: actions/cache@v4
+        with: { path: public/models, key: whisper-base-v1 }
+      - run: npm run models && npm run android:sync
+      - name: Assinatura própria (opcional)
+        if: env.KS != ''
+        env: { KS: '${{ secrets.TEKU_KEYSTORE_BASE64 }}' }
+        run: |
+          echo "$KS" | base64 -d > "$RUNNER_TEMP/teku.keystore"
+          { echo "TEKU_KEYSTORE=$RUNNER_TEMP/teku.keystore"; echo "TEKU_KEYSTORE_PASSWORD=${{ secrets.TEKU_KEYSTORE_PASSWORD }}"; echo "TEKU_KEY_ALIAS=${{ secrets.TEKU_KEY_ALIAS }}"; echo "TEKU_KEY_PASSWORD=${{ secrets.TEKU_KEY_PASSWORD }}"; } >> "$GITHUB_ENV"
+      - name: Compilar APK
+        run: |
+          mkdir -p release; chmod +x android/gradlew; cd android; V=$(node -p "require('../package.json').version")
+          TEKU_INSPECT=true ./gradlew assembleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/teste.apk
+          ./gradlew assembleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/TEKU-EDITOR-$V.apk; ls -la ../release
+      - uses: actions/upload-artifact@v4
+        with: { name: TEKU-EDITOR-Android, path: release/TEKU-EDITOR-*.apk, compression-level: 0, if-no-files-found: error }
+      - run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
+          sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg && node tests/e2e/make-media.mjs
+      - name: Testar no emulador
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          cores: 4
+          ram-size: 6144M
+          disk-size: 8G
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          script: |
+            adb install -r release/teste.apk
+            adb shell settings put system user_rotation 1
+            adb shell monkey -p br.teku.editor -c android.intent.category.LAUNCHER 1
+            node tests/e2e/android.mjs || (adb logcat -d | grep -iE "chromium|teku|AndroidRuntime" | tail -80; exit 1)
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: relatorio-android, path: tests/e2e/out }

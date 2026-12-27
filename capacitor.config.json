@@ -1,0 +1,1 @@
+{ "appId": "br.teku.editor", "appName": "TEKU EDITOR", "webDir": "dist", "backgroundColor": "#12191c", "android": { "allowMixedContent": false, "webContentsDebuggingEnabled": false } }

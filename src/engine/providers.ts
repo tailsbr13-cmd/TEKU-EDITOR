@@ -1,0 +1,160 @@
+import { CanvasSink, type Input, type WrappedCanvas } from 'mediabunny'
+import type { Asset, Clip, Project } from '../core/types'
+import { end, getAsset, sourceTime } from '../core/timeline'
+import { assetUrl, loadImage, openInput } from '../media/assets'
+import { baseSize, type Frame, type FrameProvider } from './compositor'
+
+let serial = 0
+class ImageCache {
+  private m = new Map<string, ImageBitmap | null>(); private p = new Map<string, Promise<void>>()
+  constructor(private cap: number) {}
+  get(id: string) { const b = this.m.get(id); if (b) { this.m.delete(id); this.m.set(id, b) } return b }
+  load(a: Asset): Promise<void> {
+    if (this.m.has(a.id)) return Promise.resolve()
+    let p = this.p.get(a.id)
+    if (!p) {
+      p = loadImage(a).catch(() => null).then(b => {
+        this.m.set(a.id, b); this.p.delete(a.id)
+        if (this.m.size > this.cap) { const k = this.m.keys().next().value!; this.m.get(k)?.close(); this.m.delete(k) }
+      }); this.p.set(a.id, p)
+    }
+    return p
+  }
+  clear() { this.m.forEach(b => b?.close()); this.m.clear() }
+}
+const imgFrame = (b: ImageBitmap, id: string): Frame => ({ source: b, w: b.width, h: b.height, key: id, mip: true })
+
+/** Decodificador reserva: quando o player nativo não abre o arquivo, busca quadros pelo WebCodecs. */
+class SeekDecoder {
+  private input?: Input; private sink?: CanvasSink; private busy = false; private want = -1; last?: WrappedCanvas; key = 0
+  constructor(private a: Asset, private changed: () => void) {}
+  seek(t: number) { if (Math.abs(this.want - t) < 1e-4) return; this.want = t; void this.run() }
+  private async run() {
+    if (this.busy) return; this.busy = true
+    try {
+      if (!this.sink) { this.input = await openInput(this.a); this.sink = new CanvasSink((await this.input.getPrimaryVideoTrack())!, { poolSize: 2, ...(this.a.w > 1280 ? { width: 1280 } : {}) }) }
+      for (let t = -1; t !== this.want;) { t = this.want; const f = await this.sink.getCanvas(t); if (f && f.timestamp !== this.last?.timestamp) { this.last = f; this.key = ++serial; this.changed() } }
+    } catch (e) { console.warn('decodificador reserva', e) } finally { this.busy = false }
+  }
+  close() { this.input?.dispose() }
+}
+
+interface Slot { el: HTMLVideoElement; asset: string; key: number; want: number; fallback?: SeekDecoder; used: number }
+/** Quadros da prévia: elementos <video> (decodificação por hardware) sincronizados pelo relógio de áudio. */
+export class PreviewProvider implements FrameProvider {
+  private slots = new Map<string, Slot>(); private images = new ImageCache(16); private playing = false
+  constructor(private changed: () => void) {}
+  private slot(c: Clip, a: Asset): Slot {
+    let s = this.slots.get(c.id)
+    if (s && s.asset === a.id) { s.used = performance.now(); return s }
+    if (s) this.release(c.id)
+    const el = document.createElement('video')
+    el.muted = true; el.playsInline = true; el.preload = 'auto'; el.disablePictureInPicture = true
+    s = { el, asset: a.id, key: ++serial, want: -1, used: performance.now() }
+    const slot = s
+    el.onerror = () => { slot.fallback ??= new SeekDecoder(a, this.changed); this.changed() }
+    el.onloadeddata = el.onseeked = () => {
+      slot.key = ++serial
+      if (!this.playing && slot.want >= 0 && Math.abs(el.currentTime - slot.want) > 0.002) el.currentTime = slot.want
+      this.changed()
+    }
+    void assetUrl(a).then(u => { el.src = u }).catch(() => {})
+    this.slots.set(c.id, s); return s
+  }
+  private release(id: string) { const s = this.slots.get(id); if (!s) return; s.el.onseeked = s.el.onloadeddata = s.el.onerror = null; s.el.pause(); s.el.removeAttribute('src'); s.el.load(); s.fallback?.close(); this.slots.delete(id) }
+
+  /** Ajusta todos os vídeos para o instante t e prepara os próximos. */
+  sync(p: Project, t: number, playing: boolean) {
+    this.playing = playing
+    const now = performance.now()
+    for (const c of p.clips) {
+      if (c.type !== 'video' && c.type !== 'image') continue
+      const a = getAsset(p, c.assetId); if (!a) continue
+      const on = t >= c.start - 1e-6 && t < end(c), soon = !on && c.start > t && c.start - t < (playing ? 1.6 : 0.4)
+      if (!on && !soon) { const s = this.slots.get(c.id); if (s && !s.el.paused) s.el.pause(); continue }
+      if (c.type === 'image') { if (!this.images.get(a.id)) void this.images.load(a).then(this.changed); continue }
+      if (p.tracks.find(x => x.id === c.trackId)?.hidden) continue
+      const s = this.slot(c, a), src = Math.min(a.dur - 0.01, Math.max(0, on ? sourceTime(c, t) : c.in)) + 0.0005
+      if (s.fallback) { s.fallback.seek(src); continue }
+      const el = s.el
+      if (playing && on) {
+        const rate = Math.min(16, Math.max(0.0625, c.speed)), drift = el.currentTime - src
+        if (el.paused) { if (Math.abs(drift) > 0.06 && !el.seeking) el.currentTime = src; if (el.readyState >= 2) void el.play().catch(() => {}) }
+        else if (Math.abs(drift) > 0.25 * Math.max(1, c.speed) && !el.seeking) el.currentTime = src + 0.05 * c.speed
+        // corrige pequenos atrasos sem saltos visíveis
+        const adj = Math.abs(drift) > 0.03 ? Math.max(-0.12, Math.min(0.12, -drift * 0.8)) : 0
+        const r = Math.min(16, Math.max(0.0625, rate * (1 + adj)))
+        if (Math.abs(el.playbackRate - r) > 0.01) el.playbackRate = r
+      } else {
+        if (!el.paused) el.pause()
+        s.want = src
+        if (!el.seeking && el.readyState >= 1 && Math.abs(el.currentTime - src) > 0.002) el.currentTime = src
+      }
+    }
+    for (const [id, s] of this.slots) if (now - s.used > 4000 || (this.slots.size > 6 && now - s.used > 400)) this.release(id)
+  }
+  frame(c: Clip): Frame | null {
+    if (c.type === 'image') { const b = this.images.get(c.assetId!); return b ? imgFrame(b, c.assetId!) : null }
+    const s = this.slots.get(c.id); if (!s) return null
+    if (s.fallback) { const f = s.fallback.last; return f ? { source: f.canvas, w: f.canvas.width, h: f.canvas.height, key: s.fallback.key } : null }
+    if (s.el.readyState < 2) return null
+    return { source: s.el, w: s.el.videoWidth, h: s.el.videoHeight, key: this.playing ? ++serial : s.key }
+  }
+  /** verdadeiro quando os quadros do instante atual já chegaram */
+  settled(p: Project, t: number) {
+    return p.clips.every(c => {
+      if (t < c.start || t >= end(c)) return true
+      if (c.type === 'image') return this.images.get(c.assetId!) !== undefined
+      if (c.type !== 'video') return true
+      const s = this.slots.get(c.id); if (!s) return false
+      return s.fallback ? !!s.fallback.last : s.el.readyState >= 2 && !s.el.seeking && Math.abs(s.el.currentTime - s.want) < 0.01
+    })
+  }
+  dispose() { for (const id of [...this.slots.keys()]) this.release(id); this.images.clear() }
+}
+
+/** Quadros exatos para exportação, decodificados em ordem pelo WebCodecs. */
+export class ExportProvider implements FrameProvider {
+  private its = new Map<string, { it?: AsyncGenerator<WrappedCanvas | null, void, unknown>; input?: Input; el?: HTMLVideoElement }>()
+  private cur = new Map<string, Frame>(); private images = new ImageCache(12)
+  constructor(private p: Project, private times: number[], private W: number, private H: number) {}
+  private async open(c: Clip, a: Asset) {
+    const input = await openInput(a), v = await input.getPrimaryVideoTrack()
+    if (!v || !(await v.canDecode())) {
+      input.dispose()
+      const el = document.createElement('video'); el.muted = true; el.preload = 'auto'; el.src = await assetUrl(a)
+      await new Promise((r, j) => { el.onloadeddata = r; el.onerror = () => j(new Error(`Não foi possível ler "${a.name}".`)) })
+      return { el }
+    }
+    const s = Math.max(c.tf.scale, ...c.keys.map(k => k.scale)) * 1.3, [bw] = baseSize(this.p, c, this.W, this.H)
+    const need = Math.ceil(bw * s / (1 - c.crop.l - c.crop.r) / 2) * 2
+    const first = await v.getFirstTimestamp()
+    const sink = new CanvasSink(v, { poolSize: 1, ...(need < a.w * 0.8 ? { width: need } : {}) })
+    const ts = this.times.filter(t => t >= c.start - 1e-6 && t < end(c) - 1e-6).map(t => Math.max(first, Math.min(a.dur - 1e-3, sourceTime(c, t)) + 1e-4))
+    return { it: sink.canvasesAtTimestamps(ts), input }
+  }
+  /** Deve ser chamado uma vez por quadro, na ordem de `times`. */
+  async prepare(t: number) {
+    const p = this.p
+    await Promise.all(p.clips.map(async c => {
+      const on = t >= c.start - 1e-6 && t < end(c) - 1e-6
+      if (!on) { if (t >= end(c) && this.its.has(c.id)) this.close(c.id); return }
+      const a = getAsset(p, c.assetId)
+      if (!a || (c.type !== 'video' && c.type !== 'image') || p.tracks.find(x => x.id === c.trackId)?.hidden) return
+      if (c.type === 'image') { await this.images.load(a); const b = this.images.get(a.id); if (!b) throw new Error(`Não foi possível ler "${a.name}".`); this.cur.set(c.id, imgFrame(b, a.id)); return }
+      let s = this.its.get(c.id)
+      if (!s) this.its.set(c.id, (s = await this.open(c, a)))
+      if (s.it) {
+        const r = await s.it.next()
+        if (!r.done && r.value) this.cur.set(c.id, { source: r.value.canvas, w: r.value.canvas.width, h: r.value.canvas.height, key: r.value.timestamp })
+      } else {
+        const el = s.el!, want = Math.min(a.dur - 0.01, sourceTime(c, t)) + 0.0005
+        if (Math.abs(el.currentTime - want) > 1e-3) await new Promise<void>(r => { el.onseeked = () => r(); el.currentTime = want })
+        this.cur.set(c.id, { source: el, w: el.videoWidth, h: el.videoHeight, key: ++serial })
+      }
+    }))
+  }
+  frame(c: Clip) { return this.cur.get(c.id) ?? null }
+  private close(id: string) { const s = this.its.get(id); void s?.it?.return?.(); s?.input?.dispose(); s?.el?.removeAttribute('src'); this.its.delete(id); this.cur.delete(id) }
+  dispose() { for (const id of [...this.its.keys()]) this.close(id); this.images.clear() }
+}
