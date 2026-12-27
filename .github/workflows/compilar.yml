@@ -4,7 +4,9 @@ on:
   pull_request:
   workflow_dispatch:
 permissions: { contents: read }
-concurrency: { group: compilar-${{ github.ref }}, cancel-in-progress: true }
+concurrency:
+  group: compilar-${{ github.ref }}
+  cancel-in-progress: true
 jobs:
   testes:
     runs-on: ubuntu-latest
@@ -41,7 +43,7 @@ jobs:
       - run: npm run dist:win
         env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
       - uses: actions/upload-artifact@v4
-        with: { name: TEKU-EDITOR-Windows, path: release/*.exe, compression-level: 0, if-no-files-found: error }
+        with: { name: TEKU-EDITOR-Windows, path: "release/*.exe", compression-level: 0, if-no-files-found: error }
       - name: Instalar e testar o .exe
         shell: bash
         run: |
@@ -87,7 +89,7 @@ jobs:
           TEKU_INSPECT=true ./gradlew assembleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/teste.apk
           ./gradlew assembleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/TEKU-EDITOR-$V.apk; ls -la ../release
       - uses: actions/upload-artifact@v4
-        with: { name: TEKU-EDITOR-Android, path: release/TEKU-EDITOR-*.apk, compression-level: 0, if-no-files-found: error }
+        with: { name: TEKU-EDITOR-Android, path: "release/TEKU-EDITOR-*.apk", compression-level: 0, if-no-files-found: error }
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
