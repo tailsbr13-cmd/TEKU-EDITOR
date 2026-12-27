@@ -211,8 +211,8 @@ await test('predefinições de exportação e qualidade do som', async () => {
 if (target === 'web') await test('janelas cabem em celulares e telas pequenas', async () => {
   await ev(() => __teku.actions.addCaption()); await sel(null); const cut = []
   for (const [w, h] of [[640, 340], [800, 360], [915, 412], [360, 640], [390, 844], [1008, 640]]) for (const s of ['export', 'captions', 'settings', 'prefs', 'record', 'side', 'effect', 'about']) {
-    await pg.setViewportSize({ width: w, height: h }); await ev(s => __teku.st().set({ sheet: s }), s); await sleep(260)
-    const r = await ev(() => { const m = document.querySelector('.modal'), b = m.getBoundingClientRect(), f = m.querySelector('footer .main')?.getBoundingClientRect(), x = m.querySelector('header .ic').getBoundingClientRect(), y = m.querySelector('.modal-b'); return b.top >= 0 && b.bottom <= innerHeight + 1 && b.right <= innerWidth + 1 && x.top >= 0 && (!f || f.bottom <= innerHeight) && y.scrollWidth <= y.clientWidth + 1 })
+    await pg.setViewportSize({ width: w, height: h }); await ev(s => __teku.st().set({ sheet: s }), s); await sleep(120)
+    const r = await ev(async () => { await Promise.all(document.getAnimations().map(a => a.finished.catch(() => 0))); const m = document.querySelector('.modal'), b = m.getBoundingClientRect(), f = m.querySelector('footer .main')?.getBoundingClientRect(), x = m.querySelector('header .ic').getBoundingClientRect(), y = m.querySelector('.modal-b'); return b.top >= 0 && b.bottom <= innerHeight + 1 && b.right <= innerWidth + 1 && x.top >= 0 && (!f || f.bottom <= innerHeight) && y.scrollWidth <= y.clientWidth + 1 })
     if (!r) cut.push(`${s} ${w}x${h}`)
   }
   await ev(() => __teku.st().set({ sheet: null })); await pg.setViewportSize({ width: 1366, height: 768 }); ok(!cut.length, cut.join(', '))
