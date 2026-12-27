@@ -332,3 +332,84 @@ export function gainAt(c: Clip, t: number) {
   if (c.fadeOut > 0 && t > c.dur - c.fadeOut) g *= (c.dur - t) / c.fadeOut
   return g
 }
+
+/* ---------- cortes por trechos e grupos de clipes ---------- */
+export type Range = [number, number]
+/** Une trechos próximos e descarta sobras curtas demais para virar clipe. `rs` em segundos relativos ao clipe. */
+export function tidyRanges(rs: Range[], dur: number, keep = MIN_DUR): Range[] {
+  const s = rs.map(([a, b]) => [Math.max(0, a), Math.min(dur, b)] as Range).filter(([a, b]) => b - a >= MIN_DUR).sort((x, y) => x[0] - y[0]), out: Range[] = []
+  for (const r of s) { const l = out.at(-1); if (l && r[0] - l[1] < keep) l[1] = Math.max(l[1], r[1]); else out.push([...r]) }
+  if (out.length && out[0][0] < keep) out[0][0] = 0
+  if (out.length && dur - out.at(-1)![1] < keep) out.at(-1)![1] = dur
+  return out
+}
+/** Clipes que são o mesmo som/imagem em sincronia com `c` (som separado do vídeo, por exemplo). */
+const twins = (p: Project, c: Clip) => p.clips.filter(o => o.id !== c.id && !isMain(p, o) && isTimed(o) && o.assetId === c.assetId && Math.abs(o.speed - c.speed) < 1e-6 && Math.abs((o.start - o.in / o.speed) - (c.start - c.in / c.speed)) < 0.03)
+/** Retira trechos de um clipe e fecha os espaços. Legendas, camadas e marcadores acompanham. Retorna quantos trechos saíram. */
+export function cutRanges(p: Project, id: string, ranges: Range[]): number {
+  const c = getClip(p, id); if (!c) return 0
+  const rs = tidyRanges(ranges, c.dur); if (!rs.length || (rs.length === 1 && rs[0][0] === 0 && rs[0][1] === c.dur)) return 0
+  const t0 = c.start, t1 = end(c), main = isMain(p, c), abs = rs.map(([a, b]) => [a + t0, b + t0] as Range), linked = main ? twins(p, c) : [], trans = c.trans
+  const map = (t: number) => abs.reduce((n, [a, b]) => n - Math.max(0, Math.min(t, b) - a), t)
+  const carve = (x: Clip) => {
+    const gone: string[] = []; let cur = x.id
+    for (const [a, b] of abs) {
+      const k = getClip(p, cur)!; if (b <= k.start + EPS || a >= end(k) - EPS) continue
+      let mid = cur
+      if (a > k.start + EPS) { const r = splitClip(p, cur, a); if (!r) continue; mid = r }
+      const m = getClip(p, mid)!
+      if (b < end(m) - EPS) { const r = splitClip(p, mid, b); if (r) cur = r } else cur = mid
+      gone.push(mid); if (cur === mid) break
+    }
+    p.clips = p.clips.filter(o => !gone.includes(o.id))
+  }
+  const others = p.clips.filter(o => o.id !== c.id && !isMain(p, o) && !linked.includes(o)).map(o => ({ id: o.id, start: o.start, end: end(o) }))
+  const track = c.trackId, before = new Set(p.clips.map(o => o.id))
+  // enquanto divide, a trilha principal não se move: nada saiu ainda
+  carve(c); const parts = p.clips.filter(o => o.trackId === track && (o.id === id || !before.has(o.id)) && o.start >= t0 - EPS && end(o) <= t1 + EPS)
+  for (const l of linked) { const seen = new Set(p.clips.map(o => o.id)); carve(l); for (const o of p.clips) if (o.id === l.id || !seen.has(o.id)) o.start = map(o.start) }
+  if (main) {
+    if (trans && parts.length) { parts[0].trans = trans }
+    relayout(p)
+    for (const o of others) {
+      const x = getClip(p, o.id); if (!x) continue
+      if (x.caption) { const ns = map(o.start), ne = map(o.end); if (ne - ns < 0.08) { p.clips = p.clips.filter(q => q.id !== x.id); continue } if (x.words) x.words = x.words.map(w => ({ ...w, t0: map(o.start + w.t0) - ns, t1: map(o.start + w.t1) - ns })); x.start = ns; x.dur = ne - ns }
+      else if (p.anchor && x.start >= 0.05) x.start = map(o.start)
+    }
+    for (const o of others) { const x = getClip(p, o.id); if (x && overlaps(p, x, x.trackId, x.start)) placeOnFreeTrack(p, x) }
+    p.markers?.forEach(m => { m.t = map(m.t) })
+  } else for (const o of parts) o.start = map(o.start)
+  pruneTracks(p)
+  return rs.length
+}
+/** Divide um clipe em vários instantes (segundos relativos ao clipe). Retorna os ids das partes. */
+export function splitMany(p: Project, id: string, times: number[]): string[] {
+  const c = getClip(p, id); if (!c) return []
+  const t0 = c.start, ids = [id]; let cur = id
+  for (const t of [...times].sort((a, b) => a - b)) { const r = splitClip(p, cur, t0 + t); if (r) { ids.push(r); cur = r } }
+  return ids
+}
+/** Move vários clipes livres juntos, mantendo a distância entre eles. */
+export function shiftClips(p: Project, ids: string[], delta: number) {
+  const cs = p.clips.filter(c => ids.includes(c.id) && !isMain(p, c) && !p.tracks.find(t => t.id === c.trackId)?.locked); if (!cs.length) return
+  delta = Math.max(delta, -Math.min(...cs.map(c => c.start)))
+  cs.forEach(c => { c.start += delta })
+  for (const c of cs) if (p.clips.some(o => !cs.includes(o) && o.trackId === c.trackId && c.start < end(o) - EPS && end(c) > o.start + EPS)) placeOnFreeTrack(p, c)
+}
+/** Leva vários clipes da trilha principal, em bloco, para antes da posição `idx` entre os demais. */
+export function moveMainBlock(p: Project, ids: string[], idx: number) {
+  const before = mainPositions(p), main = mainClips(p), block = main.filter(c => ids.includes(c.id)), rest = main.filter(c => !ids.includes(c.id))
+  rest.splice(idx, 0, ...block); p.clips = [...rest, ...p.clips.filter(c => !isMain(p, c))]; relayout(p, before, ids)
+}
+/** Cola cópias a partir do instante t. Clipes da trilha principal entram nela em sequência. */
+export function pasteClips(p: Project, src: Clip[], t: number, afterMain?: string): string[] {
+  const cs = src.map(c => { const n = clone(c); n.id = uid(); return n }), main = cs.filter((_, i) => src[i].trackId === p.tracks[0].id), free = cs.filter(c => !main.includes(c)), t0 = Math.min(...src.map(c => c.start))
+  main.forEach(c => { delete c.trans })
+  if (main.length) {
+    const before = mainPositions(p), at = afterMain ? mainClips(p).findIndex(c => c.id === afterMain) + 1 : -1
+    if (at > 0) { spliceMain(p, at, main); relayout(p, before, main.map(c => c.id)) } else insertMain(p, main, t)
+    t = main[0].start - Math.max(0, src.find(c => c.trackId === p.tracks[0].id)!.start - t0)
+  }
+  for (const c of free) addLayer(p, c, t + c.start - t0, c.trackId)
+  return cs.map(c => c.id)
+}

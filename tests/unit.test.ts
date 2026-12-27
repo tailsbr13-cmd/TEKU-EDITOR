@@ -3,6 +3,8 @@ import * as T from '../src/core/timeline'
 import { newClip, newProject, style0, EQ_FREQS } from '../src/core/factory'
 import type { Asset, Project } from '../src/core/types'
 import { curve0, curveAt, curveTable, parseCube } from '../src/engine/color'
+import { sceneCuts, SILENCE0, silentSpans } from '../src/ai/analyze'
+import { Loudness, VoiceEnhancer } from '../src/engine/dsp'
 import { decodeText, parseSrt, toSrt } from '../src/core/srt'
 import { buildCues, cleanWords, speechWindows } from '../src/ai/segment'
 import { Equalizer, limit, Resampler, SR, Stretcher, varispeed, type Source, type Stereo } from '../src/engine/dsp'
@@ -80,4 +82,32 @@ describe('cor', () => {
     const d = parseCube('LUT_3D_SIZE 3\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n' + id(3)); expect(d.data[2 * 4]).toBeCloseTo(.5)
     expect(() => parseCube('LUT_3D_SIZE 3\n0 0 0')).toThrow()
   })
+})
+
+describe('etapa 3', () => {
+  const cap = (start: number, dur: number, n = 2) => newClip('text', { caption: true, text: 'a b', start, dur, style: style0(), words: Array.from({ length: n }, (_, i) => ({ w: 'x', t0: i * dur / n, t1: (i + 1) * dur / n })) })
+  it('corta trechos da principal e leva legendas, som separado e marcadores', () => {
+    const p = proj(10, 5), c = T.mainClips(p)[0], b = T.mainClips(p)[1], au = T.extractAudio(p, c.id)!
+    T.addLayer(p, cap(1, 1), 1); T.addLayer(p, cap(6, 2), 6); p.markers = [{ id: 'm', t: 9, label: '', color: '' }]
+    expect(T.cutRanges(p, c.id, [[2, 4], [7, 7.5]])).toBe(2)
+    expect(T.mainClips(p).map(x => [x.start, x.in, x.dur].map(v => +v.toFixed(3)))).toEqual([[0, 0, 2], [2, 4, 3], [5, 7.5, 2.5], [7.5, 0, 5]]); expect(b.start).toBeCloseTo(7.5)
+    const s = p.clips.filter(x => x.type === 'audio').sort((x, y) => x.start - y.start); expect(s.some(x => x.id === au)).toBe(true); expect(s.map(x => [x.start, x.in, x.dur].map(v => +v.toFixed(3)))).toEqual([[0, 0, 2], [2, 4, 3], [5, 7.5, 2.5]])
+    const k = p.clips.filter(x => x.caption); expect(k.map(x => [+x.start.toFixed(3), +x.dur.toFixed(3)])).toEqual([[1, 1], [4, 1.5]]); expect(k[1].words![1].t1).toBeCloseTo(1.5); expect(p.markers[0].t).toBeCloseTo(6.5)
+  })
+  it('corta começo e fim, com velocidade', () => { const p = proj(8), c = p.clips[0]; T.setSpeed(p, c.id, 2); T.cutRanges(p, c.id, [[0, 1], [3, 4]]); expect(T.mainClips(p).map(x => [x.start, x.in, x.dur])).toEqual([[0, 2, 2]]) })
+  it('trilha de áudio fecha os espaços', () => { const p = proj(3), a = newClip('audio', { assetId: 'a', dur: 6 }); T.addLayer(p, a, 1); T.cutRanges(p, a.id, [[2, 3]]); expect(T.trackClips(p, a.trackId).map(x => [x.start, x.in, x.dur])).toEqual([[1, 0, 2], [3, 3, 3]]) })
+  it('não apaga o clipe inteiro nem deixa farelos', () => { const p = proj(4), c = p.clips[0]; expect(T.cutRanges(p, c.id, [[0, 4]])).toBe(0); expect(T.tidyRanges([[1, 2], [2.05, 3], [3.95, 4]], 4)).toEqual([[1, 3]]) })
+  it('divide em várias cenas', () => { const p = proj(6); expect(T.splitMany(p, p.clips[0].id, [4, 1.5]).length).toBe(3); expect(starts(p)).toEqual([0, 1.5, 4]) })
+  it('move, cola e leva em bloco', () => {
+    const p = proj(1, 2, 3), [a, b, c] = T.mainClips(p), t = cap(1, 1), u = cap(3, 1); p.anchor = false; T.addLayer(p, t, 1); T.addLayer(p, u, 3, t.trackId)
+    T.shiftClips(p, [t.id, u.id], -5); expect([t.start, u.start]).toEqual([0, 2]); T.moveMainBlock(p, [a.id, c.id], 1); expect(T.mainClips(p).map(x => x.id)).toEqual([b.id, a.id, c.id])
+    const ids = T.pasteClips(p, [structuredClone(t), structuredClone(u)], 10); expect(ids.map(i => T.getClip(p, i)!.start)).toEqual([10, 12]); const m = T.pasteClips(p, [structuredClone(b)], 0, b.id); expect(T.mainClips(p)[1].id).toBe(m[0])
+  })
+  it('acha silêncios por fala e por volume', () => {
+    const vad = new Float32Array(600), db = new Float32Array(600).fill(-70); vad.fill(1, 100, 300); db.fill(-20, 100, 300); vad.fill(1, 330, 400); db.fill(-20, 330, 400); vad.fill(1, 500, 503); db.fill(-20, 450, 600)
+    expect(silentSpans({ vad, db }, SILENCE0)).toEqual([[0, .85], [4.15, 6]]); expect(silentSpans({ vad, db }, { ...SILENCE0, mode: 'volume', min: .4 })).toEqual([[0, .85], [4.15, 4.35]])
+  })
+  it('acha cortes de cena e ignora movimento contínuo', () => { const t = Array.from({ length: 200 }, (_, i) => i / 30), score = t.map(() => .02); score[60] = .5; score.fill(.3, 100, 140); expect(sceneCuts({ t, score }, .5)).toEqual([2]) })
+  it('mede volume percebido', () => { const n = SR * 3, x = Float32Array.from({ length: n }, (_, i) => Math.sin(2 * Math.PI * 997 * i / SR) * Math.pow(10, -23 / 20)), l = new Loudness(); l.add([x, x.slice()]); expect(l.value).toBeCloseTo(-23, 0) })
+  it('voz: nivela trechos altos e baixos', () => { const g = (amp: number) => { const v = new VoiceEnhancer(1, 1), x = Float32Array.from({ length: SR }, (_, i) => amp * Math.sin(2 * Math.PI * 800 * i / SR)), s: Stereo = [x, x.slice()]; v.process(s); return Math.max(...s[0].subarray(SR / 2)) }; const d = 20 * Math.log10(g(.6) / g(.08)); expect(d).toBeLessThan(12); expect(d).toBeGreaterThan(2); expect(g(.08)).toBeGreaterThan(.09) })
 })

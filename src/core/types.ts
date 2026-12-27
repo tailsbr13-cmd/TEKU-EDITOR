@@ -46,6 +46,8 @@ export interface Clip {
   reversed?: { assetId: string; in: number; len: number }
   volume: number; muted: boolean; fadeIn: number; fadeOut: number; volKeys: VolumeKey[]
   eq: number[]; denoise?: Denoise
+  /** tratamento de voz: `gain` leva a fala ao volume de referência (medido uma vez), `amount` dosa o conjunto */
+  voice?: { on: boolean; amount: number; gain: number }
   tf: Transform; keys: Keyframe[]
   flipH: boolean; flipV: boolean
   crop: { l: number; t: number; r: number; b: number }

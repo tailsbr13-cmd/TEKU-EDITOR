@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  AudioLines, Blend, Captions, ChevronLeft, CirclePlay, Copy, Crop, Diamond, Droplet, Film, FlipHorizontal2, FlipVertical2, Gauge, Layers, Link2, Mic, Move, ScanEye, Spline, SwatchBook, Music, Palette, Replace, Rewind,
+  AudioLines, Blend, Captions, ChevronLeft, CirclePlay, Copy, Crop, Diamond, Droplet, Film, FlipHorizontal2, FlipVertical2, Gauge, Layers, Link2, Mic, MicVocal, Clapperboard, AudioWaveform, Move, ScanEye, Spline, SwatchBook, Music, Palette, Replace, Rewind,
   SlidersVertical, Snowflake, Sparkles, SplitSquareHorizontal, SunMedium, Trash2, Type, Unlink, Volume2, X, Combine, PaintBucket, ScanLine, WandSparkles, AlignCenterHorizontal, AlignCenterVertical, FileText, TimerReset, LayoutTemplate, RotateCcw,
 } from 'lucide-react'
 import * as T from '../core/timeline'
@@ -11,6 +11,7 @@ import { ANIMS_INOUT, ANIMS_LOOP, BLENDS, EFFECTS, FILTERS, TRANSITIONS } from '
 import { ACCEPT } from '../media/assets'
 import { clock, commit, player, st, useStore } from './store'
 import * as A from './actions'
+import { Group, Scenes, Silence, Voice } from './Smart'
 import { CurvesEd, LutEd, MaskEd, MyLooks } from './ColorTools'
 import { Chips, Color, Row, Seg, Slider, Toggle } from './widgets'
 import { FONTS, fontLabel } from './fonts'
@@ -28,6 +29,8 @@ export function useClock(fps = 8) {
 
 export function Panel() {
   const p = useStore(s => s.project)!, sel = useStore(s => s.sel), tool = useStore(s => s.tool), c = T.getClip(p, sel)
+  const multi = useStore(s => s.multi)
+  if (multi.length > 1) return <Group list={multi} />
   if (!c) return <Pads />
   const tools = toolsFor(c), cur = tools.find(t => t.id === tool), back = () => st().set({ tool: null })
   return <aside className="panel" aria-label="Ferramentas do clipe">
@@ -56,7 +59,7 @@ function toolsFor(c: Clip): Tool[] {
   const del: Tool = { id: 'del', name: 'Excluir', icon: i(Trash2), run: A.remove }, dup: Tool = { id: 'dup', name: 'Duplicar', icon: i(Copy), run: A.duplicate }
   const j: Tool[] = join ? [{ id: 'join', name: c.caption ? 'Unir à próxima' : 'Juntar', icon: i(Combine), run: () => commit(d => { T.joinNext(d, c.id) }) }] : []
   const sp: Tool = { id: 'split', name: 'Dividir', icon: i(SplitSquareHorizontal), run: A.split }
-  const audio: Tool[] = snd ? [{ id: 'volume', name: 'Volume', icon: i(Volume2) }, { id: 'noise', name: 'Tirar ruído', icon: i(AudioLines), on: c.denoise?.on, ai: true }, { id: 'eq', name: 'Equalizador', icon: i(SlidersVertical), on: c.eq.some(Boolean) }] : []
+  const audio: Tool[] = snd ? [{ id: 'volume', name: 'Volume', icon: i(Volume2) }, { id: 'noise', name: 'Tirar ruído', icon: i(AudioLines), on: c.denoise?.on, ai: true }, { id: 'voice', name: 'Melhorar voz', icon: i(MicVocal), on: c.voice?.on }, { id: 'silence', name: 'Cortar silêncios', icon: i(AudioWaveform), ai: true }, { id: 'eq', name: 'Equalizador', icon: i(SlidersVertical), on: c.eq.some(Boolean) }] : []
   const cap: Tool[] = snd ? [{ id: 'cap', name: 'Legendar', icon: i(Captions), ai: true, run: () => st().set({ sheet: 'captions' }) }] : []
   const rev: Tool = { id: 'rev', name: c.reversed ? 'Desinverter' : 'Inverter', icon: i(Rewind), on: !!c.reversed, run: () => void A.reverse() }
   const anim: Tool = { id: 'anim', name: 'Animação', icon: i(CirclePlay), on: [c.animIn, c.animOut, c.animLoop].some(a => a.id !== 'none') }, frame: Tool = { id: 'frame', name: 'Posição', icon: i(Move) }, keys: Tool = { id: 'keys', name: 'Keyframes', icon: i(Diamond), on: c.keys.length > 0 }
@@ -68,7 +71,7 @@ function toolsFor(c: Clip): Tool[] {
   return [sp, frame, { id: 'crop', name: 'Recortar', icon: i(Crop), on: Object.values(c.crop).some(Boolean) }, ...(vid ? [{ id: 'speed', name: 'Velocidade', icon: i(Gauge), on: c.speed !== 1 }] : []), ...audio, ...cap,
     { id: 'filter', name: 'Filtros', icon: i(Palette), on: c.filter.id !== 'none' }, { id: 'color', name: 'Cor e luz', icon: i(SunMedium) }, { id: 'curves', name: 'Curvas', icon: i(Spline), on: !!c.curves }, { id: 'lut', name: 'LUT', icon: i(SwatchBook), on: !!c.lut }, { id: 'mask', name: 'Máscara', icon: i(ScanEye), on: !!c.mask && c.mask.type !== 'none' }, { id: 'blurs', name: 'Desfoque', icon: i(Droplet), on: c.adj.blur > 0 || c.adj.mosaic > 0 },
     { id: 'chroma', name: 'Chroma key', icon: i(ScanLine), on: c.chroma.on }, { id: 'blend', name: 'Opacidade', icon: i(Blend) }, anim, keys, ...(main && c !== T.mainClips(p)[0] ? [{ id: 'trans', name: 'Transição', icon: i(Blend), on: !!c.trans }] : []),
-    ...(vid ? [{ id: 'freeze', name: 'Congelar', icon: i(Snowflake), run: () => void A.freeze() }, rev, ...(snd ? [{ id: 'ext', name: 'Separar som', icon: i(Unlink), run: A.extractAudio }] : [])] : [{ id: 'dur', name: 'Duração', icon: i(TimerReset) }]),
+    ...(vid ? [{ id: 'scenes', name: 'Achar cenas', icon: i(Clapperboard) }, { id: 'freeze', name: 'Congelar', icon: i(Snowflake), run: () => void A.freeze() }, rev, ...(snd ? [{ id: 'ext', name: 'Separar som', icon: i(Unlink), run: A.extractAudio }] : [])] : [{ id: 'dur', name: 'Duração', icon: i(TimerReset) }]),
     { id: 'where', name: main ? 'Virar camada' : 'Pôr na principal', icon: i(Layers), run: () => commit(d => { const x = T.getClip(d, c.id)!; if (main) { const t = x.start; const before = T.mainPositions(d); delete x.trans; x.trackId = ''; x.tf.scale *= 0.5; x.start = t; T.placeOnFreeTrack(d, x); T.relayout(d, before, [x.id]) } else { T.moveClip(d, x.id, x.start, d.tracks[0].id); T.pruneTracks(d) } }) },
     { id: 'rep', name: 'Substituir', icon: i(Replace), run: () => void A.replaceMedia(ACCEPT.video) }, ...j, dup, del]
 }
@@ -80,6 +83,9 @@ function Editor({ c, tool }: { c: Clip; tool: string }) {
     case 'crop': return <>{([['l', 'Esquerda', 'r'], ['r', 'Direita', 'l'], ['t', 'Topo', 'b'], ['b', 'Base', 't']] as const).map(([k, n, o]) => <Slider key={k} label={n} value={c.crop[k]} min={0} max={0.9} onChange={v => edit(x => { x.crop[k] = Math.min(v, 0.95 - x.crop[o]) }, 'crop' + k)} />)}<button className="btn" onClick={() => edit(x => { x.crop = { l: 0, t: 0, r: 0, b: 0 } })}><RotateCcw />Desfazer recorte</button></>
     case 'speed': return <Speed c={c} />
     case 'volume': return <Volume c={c} />
+    case 'silence': return <Silence c={c} />
+    case 'scenes': return <Scenes c={c} />
+    case 'voice': return <Voice c={c} />
     case 'noise': return <Noise c={c} />
     case 'eq': return <Eq c={c} />
     case 'sync': return <Sync c={c} />
@@ -150,6 +156,7 @@ function Volume({ c }: { c: Clip }) {
   const t = useClock(), lt = t - c.start, k = c.volKeys.find(x => Math.abs(x.t - lt) < 0.05), half = c.dur / 2
   return <><Toggle label="Silenciar" on={c.muted} onChange={v => edit(x => { x.muted = v })} /><Slider label="Volume" value={c.volume} def={1} min={0} max={3} step={0.01} onChange={v => edit(x => { x.volume = v }, 'vol')} />
     <Slider label="Surgir (fade-in)" value={c.fadeIn} min={0} max={Math.min(10, half)} step={0.05} fmt={v => v.toFixed(1)} onChange={v => edit(x => { x.fadeIn = v; T.clampFades(x) }, 'fi')} /><Slider label="Sumir (fade-out)" value={c.fadeOut} min={0} max={Math.min(10, half)} step={0.05} fmt={v => v.toFixed(1)} onChange={v => edit(x => { x.fadeOut = v; T.clampFades(x) }, 'fo')} />
+    <button className="btn" onClick={() => void A.levelVolume([c.id])}>Igualar ao padrão do YouTube</button>
     <h3>Volume ao longo do tempo</h3>
     <Slider label={k ? 'Volume neste ponto' : 'Volume aqui'} value={T.volumeKeyAt(c, lt)} def={1} min={0} max={2} step={0.01} onChange={v => edit(x => { const l = Math.max(0, Math.min(x.dur, clock.t - x.start)), q = x.volKeys.find(z => Math.abs(z.t - l) < 0.05); if (q) q.v = v; else { x.volKeys.push({ t: l, v }); x.volKeys.sort((a, b) => a.t - b.t) } }, 'vk')} />
     <div className="btns"><button className="btn" disabled={!k} onClick={() => edit(x => { x.volKeys = x.volKeys.filter(z => Math.abs(z.t - lt) >= 0.05) })}>Remover ponto</button><button className="btn" disabled={!c.volKeys.length} onClick={() => edit(x => { x.volKeys = [] })}>Limpar {c.volKeys.length} pontos</button></div></>

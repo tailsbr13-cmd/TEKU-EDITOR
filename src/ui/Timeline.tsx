@@ -5,7 +5,7 @@ import * as T from '../core/timeline'
 import { newTrack } from '../core/factory'
 import { getVisuals, onVisuals } from '../media/assets'
 import { clock, commit, endGesture, player, st, useStore } from './store'
-import { denoise, select } from './actions'
+import { denoise, select, toggleSelect } from './actions'
 import { time } from './widgets'
 import { onTheme } from './prefs'
 
@@ -14,17 +14,17 @@ const pal = { row: '', row0: '', ruler: '', tick: '', dot: '', wave: '', head: '
 const readPal = () => { const c = getComputedStyle(document.documentElement), v = (n: string) => c.getPropertyValue(n).trim(); Object.assign(pal, { row: v('--row'), row0: v('--row0'), ruler: v('--ruler'), tick: v('--dim'), dot: v('--raise2'), wave: v('--wave'), head: v('--head') }) }
 const RULER = 26, GAP = 4
 const hOf = (k: Track['kind'], small: boolean) => (k === 'main' ? (small ? 50 : 62) : k === 'layer' || k === 'audio' ? (small ? 34 : 42) : small ? 26 : 30)
-interface Drag { id: string; start: number; track: string; snap: number | null; index?: number }
+interface Drag { id: string; start: number; track: string; snap: number | null; index?: number; group?: string[]; delta?: number }
 
 export function Timeline() {
-  const p = useStore(s => s.project)!, sel = useStore(s => s.sel), pps = useStore(s => s.pps), missing = useStore(s => s.missing)
+  const p = useStore(s => s.project)!, sel = useStore(s => s.sel), pps = useStore(s => s.pps), missing = useStore(s => s.missing), multi = useStore(s => s.multi), preview = useStore(s => s.preview)
   const box = useRef<HTMLDivElement>(null), lanes = useRef<HTMLDivElement>(null), heads = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null)
   const [size, setSize] = useState({ w: 800, h: 240 }), [win, setWin] = useState(0), [drag, setDrag] = useState<Drag | null>(null), [menu, setMenu] = useState<string | null>(null)
   const sy = useRef(0), dragRef = useRef<Drag | null>(null); dragRef.current = drag
   const small = size.h < 210
   const rows = useMemo(() => { let y = RULER + GAP; return p.tracks.map(t => { const h = hOf(t.kind, small), r = { t, y, h }; y += h + GAP; return r }) }, [p.tracks, small])
   const total = rows.length ? rows.at(-1)!.y + rows.at(-1)!.h + 40 : 0, maxY = Math.max(0, total - size.h)
-  const cx = Math.round(size.w / 2), span = size.w / pps, view = useRef({ rows, pps, cx, size, p, maxY, sel, missing }); view.current = { rows, pps, cx, size, p, maxY, sel, missing }
+  const cx = Math.round(size.w / 2), span = size.w / pps, view = useRef({ rows, pps, cx, size, p, maxY, sel, missing, preview }); view.current = { rows, pps, cx, size, p, maxY, sel, missing, preview }
 
   useLayoutEffect(() => { const o = new ResizeObserver(([e]) => setSize({ w: e.contentRect.width, h: e.contentRect.height })); o.observe(box.current!); return () => o.disconnect() }, [])
   const paint = useRef(() => {})
@@ -62,10 +62,10 @@ export function Timeline() {
     const c = id ? T.getClip(p, id) : undefined, locked = !!c && !!p.tracks.find(t => t.id === c.trackId)?.locked
     let mode: 'idle' | 'scroll' | 'move' | 'trim' = edge && c && !locked ? 'trim' : 'idle', lx = x0, vx = 0, lt = performance.now()
     let last = { x: x0, y: y0 }, auto = 0
-    const wasPlaying = player.playing
+    const wasPlaying = player.playing, group = st().multi, inGroup = !!c && group.includes(c.id), adding = !!c && (e.ctrlKey || e.metaKey || e.shiftKey || st().picking), grpMain = inGroup && T.isMain(p, c!)
     const grab = c ? (x0 - r.left - cx) / pps + t0 - c.start : 0, dur0 = c?.dur ?? 0
-    const press = touch && c && !edge && !locked ? window.setTimeout(() => { if (mode === 'idle') { mode = 'move'; navigator.vibrate?.(15); select(c.id); step() } }, 280) : 0
-    const candidates = (skip: string) => [0, clock.t, ...(st().project!.markers ?? []).map(m => m.t), ...st().project!.clips.filter(o => o.id !== skip).flatMap(o => [o.start, T.end(o)])]
+    const press = touch && c && !edge && !locked ? window.setTimeout(() => { if (mode === 'idle') { mode = 'move'; navigator.vibrate?.(15); if (!inGroup) select(c.id); step() } }, 280) : 0
+    const candidates = (skip: string): number[] => [0, clock.t, ...(st().project!.markers ?? []).map(m => m.t), ...st().project!.clips.filter(o => o.id !== skip && !(inGroup && group.includes(o.id))).flatMap(o => [o.start, T.end(o)])]
     const near = (t: number, cs: number[]) => { let b: number | null = null; for (const x of cs) if (Math.abs(x - t) * pps < 9 && (b === null || Math.abs(x - t) < Math.abs(b - t))) b = x; return b }
     const step = () => {
       if (mode !== 'move' || !c) return
@@ -76,11 +76,14 @@ export function Timeline() {
       const kind = T.kindFor(c.type), ok = (t: Track) => !t.locked && (t.kind === kind || (t.kind === 'main' && (c.type === 'video' || c.type === 'image')))
       const hit = rows.find(w => y >= w.y - GAP / 2 && y < w.y + w.h + GAP / 2)
       let track = hit && ok(hit.t) ? hit.t.id : y > (rows.at(-1)?.y ?? 0) + (rows.at(-1)?.h ?? 0) ? 'new' : c.trackId
+      // em grupo, clipes livres mantêm as trilhas e a distância; os da principal andam em bloco
+      if (inGroup) track = c.trackId
       const d: Drag = { id: c.id, start, track, snap }
+      if (inGroup && !grpMain) { const lead = Math.min(...st().project!.clips.filter(o => group.includes(o.id) && !T.isMain(st().project!, o)).map(o => o.start)); d.delta = Math.max(start - c.start, -lead); d.start = c.start + d.delta; d.group = group }
       if (track === p.tracks[0].id) {
-        const rest = T.mainClips(p).filter(o => o.id !== c.id); let i = rest.length, acc = 0
+        const rest = T.mainClips(p).filter(o => grpMain ? !group.includes(o.id) : o.id !== c.id); let i = rest.length, acc = 0
         for (let k = 0; k < rest.length; k++) { if (start + c.dur / 2 < acc + rest[k].dur / 2) { i = k; break } acc += rest[k].dur - (rest[k].trans?.dur ?? 0) }
-        d.index = i; d.snap = null
+        d.index = i; d.snap = null; if (grpMain) d.group = group
       }
       setDrag(d)
     }
@@ -92,7 +95,7 @@ export function Timeline() {
       if (pinch.current) { if (ptr.current.size >= 2) { const [a, b] = [...ptr.current.values()]; zoom(pinch.current.pps * Math.hypot(a.x - b.x, a.y - b.y) / pinch.current.d) } return }
       if (ev.pointerId !== e.pointerId) return
       const dx = ev.clientX - x0, dy = ev.clientY - y0; last = { x: ev.clientX, y: ev.clientY }
-      if (mode === 'idle' && Math.hypot(dx, dy) > (touch ? 8 : 4)) { clearTimeout(press); mode = c && !touch && !locked ? 'move' : 'scroll'; if (mode === 'scroll') player.pause(); else select(c!.id) }
+      if (mode === 'idle' && Math.hypot(dx, dy) > (touch ? 8 : 4)) { clearTimeout(press); mode = c && !touch && !locked ? 'move' : 'scroll'; if (mode === 'scroll') player.pause(); else if (!inGroup) select(c!.id) }
       if (mode === 'scroll') {
         const now = performance.now(); vx = 0.7 * vx + 0.3 * (ev.clientX - lx) / Math.max(1, now - lt); lx = ev.clientX; lt = now
         sy.current = s0 - dy; player.seek(t0 - dx / pps); paint.current()
@@ -111,13 +114,15 @@ export function Timeline() {
       clearTimeout(press); cancelAnimationFrame(auto); removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up)
       const d = dragRef.current
       if (mode === 'move' && c && ev.type === 'pointerup') { step(); const q = dragRef.current ?? d; if (q) commit(x => {
+        if (q.group) { if (q.index !== undefined) T.moveMainBlock(x, q.group, q.index); else T.shiftClips(x, q.group, q.delta ?? 0); T.pruneTracks(x); return }
         let tr = q.track; if (tr === 'new') { const n = newTrack(T.kindFor(c.type)); T.addTrack(x, n); tr = n.id }
         T.moveClip(x, c.id, q.start, tr); T.pruneTracks(x)
       }) }
       setDrag(null)
       if (mode === 'trim') endGesture()
       if (mode === 'idle' && ev.type === 'pointerup' && !pinch.current) {
-        if (c) select(c.id, st().sel === c.id ? st().tool : null)
+        if (c && adding) toggleSelect(c.id)
+        else if (c) select(c.id, st().sel === c.id ? st().tool : null)
         else { const x = ev.clientX - r.left, y = ev.clientY - r.top; const mk = y < RULER ? st().project!.markers?.find(m => Math.abs((m.t - clock.t) * pps + cx - x) < 9) : undefined; if (y < RULER || ev.pointerType === 'mouse') player.seek(mk ? mk.t : clock.t + (x - cx) / pps); if (y >= RULER) select(null) }
       }
       if (mode === 'scroll' && Math.abs(vx) > 0.25 && !wasPlaying) { let v = vx, tp = performance.now(); const f = () => { const n = performance.now(), dt = n - tp; tp = n; v *= Math.pow(0.995, dt); player.seek(clock.t - v * dt / pps); if (Math.abs(v) > 0.03) inertia.current = requestAnimationFrame(f) }; inertia.current = requestAnimationFrame(f) }
@@ -133,18 +138,18 @@ export function Timeline() {
     <div className="tl-lanes" ref={lanes}>
       {shown.map(c => {
         const r = rows.find(x => x.t.id === c.trackId); if (!r) return null
-        const dr = drag?.id === c.id ? drag : null
-        let y = r.y, h = r.h, left = c.start
+        const dr = drag?.id === c.id ? drag : null, along = !dr && drag?.group?.includes(c.id) && drag.delta !== undefined && !T.isMain(p, c)
+        let y = r.y, h = r.h, left = along ? Math.max(0, c.start + drag!.delta!) : c.start
         if (dr) { const rr = rows.find(x => x.t.id === dr.track); y = rr ? rr.y : rows.at(-1)!.y + rows.at(-1)!.h + GAP; h = rr?.h ?? r.h; left = dr.start }
-        const on = c.id === sel, w = c.dur * pps, A = c.type === 'video' ? Film : c.type === 'audio' ? Music : c.type === 'image' ? Layers : c.type === 'effect' ? Sparkles : c.caption ? Captions : Type
+        const solo = c.id === sel && !multi.length, on = solo || multi.includes(c.id), w = c.dur * pps, A = c.type === 'video' ? Film : c.type === 'audio' ? Music : c.type === 'image' ? Layers : c.type === 'effect' ? Sparkles : c.caption ? Captions : Type
         return <div key={c.id} data-clip={c.id} role="button" aria-label={`${c.name || c.text}, ${time(c.start)} a ${time(T.end(c))}`} aria-pressed={on}
           className={`tl-clip k-${r.t.kind} ${on ? 'on' : ''} ${dr ? 'drag' : ''} ${r.t.hidden ? 'off' : ''}`} style={{ left: left * pps, top: y, width: Math.max(4, w - 1), height: h, '--c': COLORS[r.t.kind] } as React.CSSProperties}>
           {w > 34 && <span className="tl-label" style={{ transform: `translateX(0)` }}><A />
             {c.type === 'text' ? c.text : c.type === 'video' || c.type === 'image' ? '' : c.name}
             {c.speed !== 1 && <b>{c.speed.toFixed(2).replace(/0$/, '')}x</b>}{c.reversed && <b>◄◄</b>}{c.muted && T.isTimed(c) && <VolumeX />}{c.denoise?.on && <AudioLines />}{missing.includes(c.assetId ?? '') && <b className="bad">arquivo ausente</b>}
           </span>}
-          {on && !r.t.locked && <><i className="tl-h l" data-edge="l" /><i className="tl-h r" data-edge="r" /></>}
-          {on && c.keys.map(k => <button key={k.t} className="tl-key" style={{ left: k.t * pps }} aria-label={`Keyframe em ${k.t.toFixed(2)} s`} onClick={() => player.seek(c.start + k.t)} />)}
+          {solo && !r.t.locked && <><i className="tl-h l" data-edge="l" /><i className="tl-h r" data-edge="r" /></>}
+          {solo && c.keys.map(k => <button key={k.t} className="tl-key" style={{ left: k.t * pps }} aria-label={`Keyframe em ${k.t.toFixed(2)} s`} onClick={() => player.seek(c.start + k.t)} />)}
         </div>
       })}
       {!drag && main.slice(1).map((c, i) => c.start > lo && c.start < hi && Math.min(c.dur, main[i].dur) * pps > 30 &&
@@ -176,7 +181,7 @@ function TrackMenu({ id, close }: { id: string; close: () => void }) {
   </div>
 }
 
-type View = { rows: { t: Track; y: number; h: number }[]; pps: number; cx: number; size: { w: number; h: number }; p: Project; sel: string | null; missing: string[] }
+type View = { rows: { t: Track; y: number; h: number }[]; pps: number; cx: number; size: { w: number; h: number }; p: Project; sel: string | null; missing: string[]; preview: ReturnType<typeof st>['preview'] }
 /** Miniaturas, ondas sonoras e régua em um único canvas do tamanho da tela: o custo não cresce com o projeto. */
 function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag: Drag | null) {
   const d = Math.min(2, devicePixelRatio || 1), W = Math.round(v.size.w * d), H = Math.round(v.size.h * d)
@@ -187,7 +192,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
   const row = new Map(v.rows.map(r => [r.t.id, r]))
   for (const c of v.p.clips) {
     const dr = drag?.id === c.id ? drag : null, r = row.get(dr ? dr.track : c.trackId) ?? (dr ? { ...v.rows.at(-1)!, y: v.rows.at(-1)!.y + v.rows.at(-1)!.h + GAP } : undefined); if (!r) continue
-    const x = X(dr ? dr.start : c.start), cw = c.dur * v.pps - 1, y = r.y - sy; if (x > w || x + cw < 0 || y > v.size.h || y + r.h < RULER) continue
+    const x = X(dr ? dr.start : drag?.group?.includes(c.id) && drag.delta !== undefined && c.trackId !== v.p.tracks[0].id ? c.start + drag.delta : c.start), cw = c.dur * v.pps - 1, y = r.y - sy; if (x > w || x + cw < 0 || y > v.size.h || y + r.h < RULER) continue
     const a = Math.max(x, -4), b = Math.min(x + cw, w + 4), kind = row.get(c.trackId)!.t.kind
     g.save(); g.beginPath(); g.roundRect(x, y, Math.max(3, cw), r.h, 5); g.clip()
     g.fillStyle = COLORS[kind]; g.globalAlpha = row.get(c.trackId)!.t.hidden ? 0.25 : c.type === 'audio' ? 0.32 : c.type === 'video' || c.type === 'image' ? 0.35 : 0.9
@@ -213,9 +218,14 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
       g.fill()
     }
     if (c.type === 'audio' && (c.fadeIn || c.fadeOut)) { g.fillStyle = 'rgba(12,18,20,.45)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + c.fadeIn * v.pps, y); g.lineTo(x, y + r.h); const e = x + cw; g.moveTo(e, y); g.lineTo(e - c.fadeOut * v.pps, y); g.lineTo(e, y + r.h); g.fill() }
+    const pv = v.preview?.id === c.id ? v.preview : null
+    if (pv) {
+      g.fillStyle = 'rgba(255,60,95,.62)'; for (const [q, e] of pv.ranges) g.fillRect(x + q * v.pps, y, Math.max(1, (e - q) * v.pps), r.h)
+      g.fillStyle = '#ffd23f'; for (const q of pv.cuts) g.fillRect(x + q * v.pps - 1, y, 2, r.h)
+    }
     g.restore()
   }
-  if (drag?.index !== undefined) { const m = T.mainClips(v.p).filter(c => c.id !== drag.id), r = v.rows[0], c = m[drag.index], s = c ? c.start : m.length ? T.end(m.at(-1)!) : 0; g.fillStyle = pal.head; g.fillRect(X(s) - 2, r.y - sy - 3, 4, r.h + 6) }
+  if (drag?.index !== undefined) { const m = T.mainClips(v.p).filter(c => c.id !== drag.id && !drag.group?.includes(c.id)), r = v.rows[0], c = m[drag.index], s = c ? c.start : m.length ? T.end(m.at(-1)!) : 0; g.fillStyle = pal.head; g.fillRect(X(s) - 2, r.y - sy - 3, 4, r.h + 6) }
   // régua
   g.fillStyle = pal.ruler; g.fillRect(0, 0, w, RULER)
   const steps = [1 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600], s = steps.find(x => x * v.pps >= 74) ?? 1200

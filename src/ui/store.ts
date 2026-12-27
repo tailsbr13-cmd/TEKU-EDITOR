@@ -14,12 +14,15 @@ export interface Toast { id: number; text: string; kind: 'ok' | 'erro'; action?:
 export type Sheet = null | 'media' | 'audio' | 'layer' | 'effect' | 'record' | 'captions' | 'settings' | 'export' | 'keys' | 'side' | 'prefs' | 'about'
 interface S {
   project: Project | null; past: Project[]; future: Project[]
-  sel: string | null; tool: string | null; sheet: Sheet
+  /** `sel` é o clipe principal; `multi` traz o grupo quando há mais de um */
+  sel: string | null; multi: string[]; picking: boolean
+  /** trechos mostrados na linha do tempo antes de confirmar um corte */
+  preview: { id: string; ranges: [number, number][]; cuts: number[] } | null; tool: string | null; sheet: Sheet
   playing: boolean; pps: number; job: Job | null; toasts: Toast[]; missing: string[]; saved: boolean
   set(p: Partial<S>): void
 }
 export const useStore = create<S>(set => ({
-  project: null, past: [], future: [], sel: null, tool: null, sheet: null, playing: false, pps: 60, job: null, toasts: [], missing: [], saved: true,
+  project: null, past: [], future: [], sel: null, multi: [], picking: false, preview: null, tool: null, sheet: null, playing: false, pps: 60, job: null, toasts: [], missing: [], saved: true,
   set,
 }))
 export const st = () => useStore.getState()
@@ -52,6 +55,7 @@ export function commit(fn: (p: Project) => void, key = '') {
 export const endGesture = () => { lastKey = '' }
 function after(p: Project) {
   const s = st()
+  if (s.multi.length) { const m = s.multi.filter(id => getClip(p, id)); if (m.length !== s.multi.length) s.set({ multi: m.length > 1 ? m : [], sel: m.at(-1) ?? null }) }
   if (s.sel && !getClip(p, s.sel)) s.set({ sel: null, tool: null })
   if (player.time > projectDur(p)) player.seek(projectDur(p))
   p.assets.forEach(a => { if (!/^font\/|x-cube/.test(a.mime)) ensureVisuals(a) })
@@ -66,6 +70,9 @@ export function jump(n: number) { for (let i = 0; i < Math.abs(n); i++) if (n < 
 export function describe(a: Project, b: Project): string {
   const kind = { video: 'vídeo', image: 'imagem', audio: 'áudio', text: 'texto', effect: 'efeito' }, name = (c: Project['clips'][number]) => (c.caption ? 'legenda' : kind[c.type])
   const add = b.clips.filter(c => !a.clips.some(x => x.id === c.id)), del = a.clips.filter(c => !b.clips.some(x => x.id === c.id))
+  const cutUp = add.length && add.every(c => c.assetId && a.clips.some(x => x.assetId === c.assetId))
+  if (cutUp && b.clips.length > a.clips.length && Math.abs(projectDur(a) - projectDur(b)) > 0.05 && projectDur(b) < projectDur(a)) return 'Cortar silêncios'
+  if (cutUp && !del.length && add.length > 1 && Math.abs(projectDur(a) - projectDur(b)) < 0.01) return `Dividir em ${add.length + 1} partes`
   if (add.length && !del.length) return add.length > 1 ? `Adicionar ${add.length} clipes` : a.clips.some(c => c.assetId && c.assetId === add[0].assetId) ? `Dividir ou duplicar ${name(add[0])}` : `Adicionar ${name(add[0])}`
   if (del.length && !add.length) return del.length > 1 ? `Excluir ${del.length} clipes` : `Excluir ${name(del[0])}`
   if (add.length) return `Substituir ${add.length} clipes`
@@ -75,7 +82,7 @@ export function describe(a: Project, b: Project): string {
   const ch = b.clips.filter(c => a.clips.find(x => x.id === c.id) !== c)
   if (!ch.length) return a.clips.some((c, i) => b.clips[i]?.id !== c.id) ? 'Reordenar clipes' : a.tracks !== b.tracks ? 'Alterar trilhas' : 'Configurar projeto'
   const c = ch[0], o = a.clips.find(x => x.id === c.id)! as unknown as Record<string, unknown>, n = c as unknown as Record<string, unknown>
-  const L: [string, string][] = [['text', 'Editar texto'], ['speed', 'Velocidade'], ['trans', 'Transição'], ['mask', 'Máscara'], ['curves', 'Curvas'], ['lut', 'LUT'], ['filter', 'Filtro'], ['adj', 'Cor e luz'], ['chroma', 'Chroma key'], ['crop', 'Recorte'], ['denoise', 'Remover ruído'], ['eq', 'Equalizador'], ['volume', 'Volume'], ['volKeys', 'Volume'], ['muted', 'Silenciar'], ['fadeIn', 'Fade'], ['fadeOut', 'Fade'], ['keys', 'Keyframes'], ['animIn', 'Animação'], ['animOut', 'Animação'], ['animLoop', 'Animação'], ['style', 'Estilo do texto'], ['effect', 'Ajustar efeito'], ['blend', 'Mesclagem'], ['tf', 'Posição e tamanho'], ['in', 'Aparar'], ['dur', 'Duração'], ['trackId', 'Mover de trilha'], ['start', 'Mover']]
+  const L: [string, string][] = [['text', 'Editar texto'], ['speed', 'Velocidade'], ['trans', 'Transição'], ['mask', 'Máscara'], ['curves', 'Curvas'], ['lut', 'LUT'], ['filter', 'Filtro'], ['adj', 'Cor e luz'], ['chroma', 'Chroma key'], ['crop', 'Recorte'], ['denoise', 'Remover ruído'], ['voice', 'Melhorar voz'], ['eq', 'Equalizador'], ['volume', 'Volume'], ['volKeys', 'Volume'], ['muted', 'Silenciar'], ['fadeIn', 'Fade'], ['fadeOut', 'Fade'], ['keys', 'Keyframes'], ['animIn', 'Animação'], ['animOut', 'Animação'], ['animLoop', 'Animação'], ['style', 'Estilo do texto'], ['effect', 'Ajustar efeito'], ['blend', 'Mesclagem'], ['tf', 'Posição e tamanho'], ['in', 'Aparar'], ['dur', 'Duração'], ['trackId', 'Mover de trilha'], ['start', 'Mover']]
   return `${L.find(([k]) => o[k] !== n[k])?.[1] ?? 'Editar'}: ${ch.length > 1 ? `${ch.length} clipes` : name(c)}`
 }
 export function redo() { const s = st(), p = s.future[0]; if (!p || !s.project) return; lastKey = ''; s.set({ project: p, past: [...s.past, s.project], future: s.future.slice(1) }); after(p) }
@@ -105,7 +112,7 @@ addEventListener('beforeunload', () => void flush())
 export async function openProject(p: Project) {
   const { assetExists } = await import('../media/assets')
   lastKey = ''
-  st().set({ project: p, past: [], future: [], sel: null, tool: null, sheet: null, missing: [], saved: false })
+  st().set({ project: p, past: [], future: [], sel: null, multi: [], picking: false, preview: null, tool: null, sheet: null, missing: [], saved: false })
   player.time = 0; player.onTime!(0); after(p)
   await put('kv', 'open', p.id)
   if (p.clips.length) await pushVersion(p, true)
@@ -115,7 +122,7 @@ export async function openProject(p: Project) {
 }
 export async function closeProject() {
   player.pause(); st().set({ saved: false }); thumbAt = 0
-  await flush(); await del('kv', 'open'); st().set({ project: null, sel: null, tool: null, sheet: null })
+  await flush(); await del('kv', 'open'); st().set({ project: null, sel: null, multi: [], picking: false, preview: null, tool: null, sheet: null })
 }
 
 /** Executa uma tarefa longa com progresso, cancelamento e nova tentativa. */

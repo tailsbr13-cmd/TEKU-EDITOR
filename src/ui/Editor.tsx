@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeftToLine, ArrowRightToLine, Camera, ChevronFirst, ChevronLast, ChevronLeft, Copy, Diamond, Flag, Keyboard, Library, Pause, Play, Redo2, Scissors, Settings2, Trash2, Undo2, Upload, ZoomIn, ZoomOut } from 'lucide-react'
+import { ArrowLeftToLine, ArrowRightToLine, Camera, ChevronFirst, ChevronLast, ChevronLeft, Copy, BoxSelect, Diamond, Flag, Keyboard, Library, Pause, Play, Redo2, Scissors, Settings2, Trash2, Undo2, Upload, ZoomIn, ZoomOut } from 'lucide-react'
 import * as T from '../core/timeline'
 import { isTouch } from '../media/platform'
 import { clock, closeProject, player, redo, st, toast, undo, useStore } from './store'
@@ -13,10 +13,10 @@ import { setPrefs, usePrefs } from './prefs'
 import { Sheets } from './Dialogs'
 import { Mark, time } from './widgets'
 
-export async function goBack() { const s = st(); if (s.sheet) s.set({ sheet: null }); else if (s.tool) s.set({ tool: null }); else if (s.sel) s.set({ sel: null }); else if (s.job && !s.job.error) toast('Aguarde ou cancele a tarefa atual antes de sair.', 'erro'); else await closeProject() }
+export async function goBack() { const s = st(); if (s.sheet) s.set({ sheet: null }); else if (s.tool) s.set({ tool: null }); else if (s.sel || s.picking) s.set({ sel: null, multi: [], picking: false }); else if (s.job && !s.job.error) toast('Aguarde ou cancele a tarefa atual antes de sair.', 'erro'); else await closeProject() }
 
 export function Editor() {
-  const past = useStore(s => s.past.length), fut = useStore(s => s.future.length), playing = useStore(s => s.playing), sel = useStore(s => s.sel), missing = useStore(s => s.missing), p = useStore(s => s.project)!
+  const past = useStore(s => s.past.length), fut = useStore(s => s.future.length), playing = useStore(s => s.playing), sel = useStore(s => s.sel), missing = useStore(s => s.missing), multi = useStore(s => s.multi), picking = useStore(s => s.picking), p = useStore(s => s.project)!
   const [over, setOver] = useState(false), wide = useWide(), lib = usePrefs(x => x.lib), side = usePrefs(x => x.side), docked = wide && lib
   const drop = (e: React.DragEvent) => {
     e.preventDefault(); setOver(false)
@@ -29,7 +29,7 @@ export function Editor() {
     const k = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement
       if (el.closest('input:not([type=range]):not([type=checkbox]),textarea,select') || st().sheet) return
-      if (e.key === 'Escape') { A.select(null); return }
+      if (e.key === 'Escape') { st().set({ picking: false }); A.select(null); return }
       const combo = comboOf(e), c = combo && find(combo); if (!c || (e.key.startsWith('Arrow') && el.matches('input[type=range]'))) return
       e.preventDefault(); if (combo === 'Espaço') (document.activeElement as HTMLElement | null)?.blur?.(); c.run()
     }
@@ -49,8 +49,8 @@ export function Editor() {
     {wide && <><Split kind="panel" />{docked && <Split kind="lib" />}<Split kind="tl" /></>}
     <div className="strip" role="toolbar" aria-label="Reprodução e corte">
       <div className="st-l"><button onClick={() => player.seek(0)} aria-label="Ir para o início" title="Início"><ChevronFirst /></button><button className="play" onClick={() => player.toggle()} aria-label={playing ? 'Pausar' : 'Reproduzir'} disabled={!p.clips.length}>{playing ? <Pause /> : <Play />}</button><button onClick={() => player.seek(1e9)} aria-label="Ir para o fim" title="Fim"><ChevronLast /></button><Readout /></div>
-      <div className="st-c"><button onClick={A.split} disabled={!p.clips.length} title="Dividir (S)" aria-label="Dividir"><Scissors /></button><button disabled={!c} onClick={() => A.trimTo('l')} title="Aparar início (Q)" aria-label="Aparar início até o marcador"><ArrowRightToLine /></button><button disabled={!c} onClick={() => A.trimTo('r')} title="Aparar fim (W)" aria-label="Aparar fim até o marcador"><ArrowLeftToLine /></button>
-        <button disabled={!c || !T.isVisual(c)} onClick={A.toggleKey} title="Keyframe (K)" aria-label="Marcar keyframe"><KeyIcon /></button><button disabled={!c} onClick={A.duplicate} title="Duplicar (Ctrl+D)" aria-label="Duplicar"><Copy /></button><button disabled={!c} onClick={A.remove} title="Excluir (Delete)" aria-label="Excluir"><Trash2 /></button></div>
+      <div className="st-c"><button className={picking ? 'on' : ''} aria-pressed={picking} disabled={!p.clips.length} onClick={() => st().set({ picking: !picking })} title="Selecionar vários (ou Ctrl+clique)" aria-label="Selecionar vários clipes"><BoxSelect /></button><button onClick={A.split} disabled={!p.clips.length} title="Dividir (S)" aria-label="Dividir"><Scissors /></button><button disabled={!c || multi.length > 0} onClick={() => A.trimTo('l')} title="Aparar início (Q)" aria-label="Aparar início até o marcador"><ArrowRightToLine /></button><button disabled={!c || multi.length > 0} onClick={() => A.trimTo('r')} title="Aparar fim (W)" aria-label="Aparar fim até o marcador"><ArrowLeftToLine /></button>
+        <button disabled={!c || !T.isVisual(c) || multi.length > 0} onClick={A.toggleKey} title="Keyframe (K)" aria-label="Marcar keyframe"><KeyIcon /></button><button disabled={!c} onClick={A.duplicate} title="Duplicar (Ctrl+D)" aria-label="Duplicar"><Copy /></button><button disabled={!c} onClick={A.remove} title="Excluir (Delete)" aria-label="Excluir"><Trash2 /></button></div>
       <div className="st-r"><Meter /><button className="mark-b" onClick={A.toggleMarker} aria-label="Marcador na linha do tempo" title="Marcador"><Flag /></button><button onClick={() => zoom(1 / 1.5)} aria-label="Afastar linha do tempo" title="Afastar"><ZoomOut /></button><button onClick={() => zoom(1.5)} aria-label="Aproximar linha do tempo" title="Aproximar"><ZoomIn /></button></div>
     </div>
     <Timeline />

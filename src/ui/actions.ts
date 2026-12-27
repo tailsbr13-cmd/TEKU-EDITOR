@@ -15,7 +15,7 @@ import { luts, parseCube } from '../engine/color'
 
 const P = () => st().project!
 export const selected = () => T.getClip(P(), st().sel)
-export const select = (id: string | null, tool: string | null = null) => st().set({ sel: id, tool, sheet: null })
+export const select = (id: string | null, tool: string | null = null) => st().set({ sel: id, tool, sheet: null, multi: [] })
 const at = () => T.snapFrame(clock.t, P().fps)
 
 export function pickFiles(accept: string, multiple = true) {
@@ -72,8 +72,14 @@ export function split() {
   if (r) select(r); else toast('Muito perto da borda para dividir.', 'erro')
 }
 export function trimTo(edge: 'l' | 'r') { const c = selected(), t = at(); if (!c || t <= c.start || t >= T.end(c)) return toast('Selecione um clipe e coloque o marcador sobre ele.', 'erro'); commit(p => T.trimClip(p, c.id, edge, t)); if (edge === 'l' && T.isMain(P(), c)) player.seek(T.getClip(P(), c.id)!.start) }
-export function remove() { const id = st().sel; if (!id) return; commit(p => T.deleteClips(p, [id])); select(null) }
-export function duplicate() { const id = st().sel; if (!id) return; let n: string | null = null; commit(p => { n = T.duplicateClip(p, id) }); if (n) select(n) }
+export function remove() { const l = ids(); if (!l.length) return; commit(p => T.deleteClips(p, l)); st().set({ picking: false }); select(null) }
+export function duplicate() {
+  const l = ids()
+  if (l.length > 1) {
+    const cs = P().clips.filter(c => l.includes(c.id)), end = Math.max(...cs.map(T.end)), last = T.mainClips(P()).filter(c => l.includes(c.id)).at(-1); let n: string[] = []
+    commit(p => { n = T.pasteClips(p, structuredClone(cs), end, last?.id) }); selectMany(n); return
+  }
+  const id = st().sel; if (!id) return; let n: string | null = null; commit(p => { n = T.duplicateClip(p, id) }); if (n) select(n) }
 export function edit(fn: (c: Clip, p: Project) => void, key = '') { const id = st().sel; if (id) commit(p => { const c = T.getClip(p, id); if (c) fn(c, p) }, key && key + id) }
 export function transform(patch: Partial<Clip['tf']>, key = 'tf') { edit(c => T.setTransform(c, patch, clock.t - c.start), key) }
 export function toggleKey() {
@@ -309,4 +315,68 @@ export async function loadLuts(p: Project) {
   let fresh = false
   for (const l of p.luts ?? []) if (!luts.has(l.assetId)) { const a = T.getAsset(p, l.assetId); if (a) try { luts.set(l.assetId, parseCube(await (await assetBlob(a)).text())); fresh = true } catch (e) { console.warn('LUT', l.name, e) } }
   return fresh
+}
+
+/* ---------- vários clipes ---------- */
+/** Clipes selecionados: o grupo, ou só o clipe atual. */
+export const ids = () => { const s = st(); return s.multi.length ? s.multi : s.sel ? [s.sel] : [] }
+export function toggleSelect(id: string) {
+  const s = st(), cur = ids(), next = cur.includes(id) ? cur.filter(x => x !== id) : [...cur, id]
+  s.set({ sel: next.includes(id) ? id : next.at(-1) ?? null, multi: next.length > 1 ? next : [], tool: null, sheet: null })
+}
+export function selectMany(list: string[]) { st().set({ sel: list.at(-1) ?? null, multi: list.length > 1 ? list : [], tool: null, sheet: null }) }
+export const selectAll = () => selectMany(P().clips.map(c => c.id))
+/** Seleciona tudo o que começa a partir do marcador, para abrir ou fechar espaço. */
+export const selectAfter = () => { const l = P().clips.filter(c => c.start >= clock.t - 0.01).map(c => c.id); if (l.length) selectMany(l); else toast('Não há clipes depois do marcador.', 'erro') }
+export function editMany(fn: (c: Clip, p: Project) => void, key = '') { const l = ids(); commit(p => { for (const id of l) { const c = T.getClip(p, id); if (c) fn(c, p) } }, key && key + l.length + l[0]) }
+let board: { pid: string; clips: Clip[] } | null = null
+export function copy() { const p = P(), l = ids(), cs = p.clips.filter(c => l.includes(c.id)); if (!cs.length) return; board = { pid: p.id, clips: structuredClone(cs) }; toast(cs.length > 1 ? `${cs.length} clipes copiados.` : 'Clipe copiado.') }
+export function cut() { if (!ids().length) return; copy(); remove() }
+export function paste() {
+  const p = P(); if (!board) return toast('Copie um clipe primeiro.', 'erro'); if (board.pid !== p.id) return toast('Só é possível colar no mesmo projeto.', 'erro')
+  // a mídia pode ter sido retirada da biblioteca depois da cópia
+  const src = board.clips.filter(c => !c.assetId || T.getAsset(p, c.assetId)); if (!src.length) return toast('A mídia copiada não está mais no projeto.', 'erro')
+  let l: string[] = []; commit(d => { l = T.pasteClips(d, src, at()) }); selectMany(l)
+}
+
+/* ---------- silêncios, cenas e voz ---------- */
+export async function analyzeSound(list: string[]) {
+  const cs = list.map(id => T.getClip(P(), id)!).filter(c => c && T.hasAudio(P(), c)); if (!cs.length) { toast('Este clipe não tem som.', 'erro'); return false }
+  const { mapSound } = await import('../ai/analyze')
+  return !!(await runJob('Ouvindo o clipe', async (on, s) => { for (const [i, c] of cs.entries()) await mapSound(T.getAsset(P(), c.assetId)!, c, k => on('Procurando a fala', (i + k) / cs.length), s); return true }))
+}
+export async function analyzeScenes(id: string) {
+  const c = T.getClip(P(), id)!; const { mapScenes } = await import('../ai/analyze')
+  return !!(await runJob('Procurando cenas', async (on, s) => { await mapScenes(T.getAsset(P(), c.assetId)!, c, k => on('Comparando as imagens', k), s); return true }))
+}
+export function cutSilence(id: string, ranges: T.Range[]) {
+  const d0 = T.projectDur(P()); let n = 0; commit(p => { n = T.cutRanges(p, id, ranges) }); st().set({ preview: null }); if (!n) return toast('Nada para cortar com estes ajustes.', 'erro')
+  select(null); player.seek(Math.min(clock.t, T.projectDur(P()))); toast(`${n} ${n > 1 ? 'silêncios cortados' : 'silêncio cortado'}. O vídeo ficou ${(d0 - T.projectDur(P())).toFixed(1).replace('.', ',')} s mais curto.`)
+}
+export function splitScenes(id: string, times: number[]) { let l: string[] = []; commit(p => { l = T.splitMany(p, id, times) }); st().set({ preview: null }); select(l[0] ?? null); toast(`Clipe dividido em ${l.length} cenas.`) }
+export function markScenes(id: string, times: number[]) { const c = T.getClip(P(), id)!; commit(p => { p.markers ??= []; for (const [i, t] of times.entries()) if (!p.markers.some(m => Math.abs(m.t - c.start - t) < 0.02)) p.markers.push({ id: uid(), t: c.start + t, label: `Cena ${i + 2}`, color: MARK_COLORS[1] }); p.markers.sort((a, b) => a.t - b.t) }); st().set({ preview: null }); toast(`${times.length} cenas marcadas.`) }
+/** Limpa o ruído, leva a fala ao volume de referência e liga o tratamento de voz. */
+export async function enhanceVoice(list: string[], amount: number, clean: boolean) {
+  const cs = () => list.map(id => T.getClip(P(), id)!).filter(c => c && T.hasAudio(P(), c)); if (!cs().length) return toast('Este clipe não tem som.', 'erro')
+  if (clean && cs().some(c => !c.denoise?.on)) { await denoise(cs().filter(c => !c.denoise?.on).map(c => c.id), 0.85); if (cs().some(c => !c.denoise)) return }
+  if (!(await analyzeSound(list))) return
+  const { cachedSound, gainTo } = await import('../ai/analyze')
+  commit(p => { for (const id of list) { const c = T.getClip(p, id), m = c && cachedSound(c); if (c && m) c.voice = { on: true, amount, gain: gainTo(m.lufs, -20) } } })
+  toast('Voz tratada. Compare com o original no painel.')
+}
+/** Iguala o volume percebido, medido depois dos tratamentos do clipe. -14 LUFS é a referência usada pelo YouTube. */
+export async function levelVolume(list: string[], target = -14) {
+  const [{ Mixer }, { Loudness, SR }, { gainTo }] = await Promise.all([import('../engine/audio'), import('../engine/dsp'), import('../ai/analyze')])
+  const cs = list.map(id => T.getClip(P(), id)!).filter(c => c && T.hasAudio(P(), c)); if (!cs.length) return toast('Este clipe não tem som.', 'erro')
+  const got = await runJob('Medindo o volume', async (on, s) => {
+    const out = new Map<string, number>()
+    for (const [i, c] of cs.entries()) {
+      const p = P(), q: Project = { ...p, tracks: p.tracks.map(t => ({ ...t, muted: false })), clips: [{ ...c, muted: false, volume: 1, volKeys: [], fadeIn: 0, fadeOut: 0, trans: undefined }] }, m = new Mixer(), l = new Loudness(), a = Math.round(c.start * SR), n = Math.round(c.dur * SR)
+      try { for (let k = 0; k < n; k += 24000) { s.throwIfAborted(); l.add(await m.render(q, a + k, Math.min(24000, n - k))); on('Ouvindo o clipe', (i + k / n) / cs.length) } } finally { m.reset() }
+      if (Number.isFinite(l.value)) out.set(c.id, Math.round(gainTo(l.value, target, 3) * 100) / 100)
+    }
+    return out
+  })
+  if (!got) return; if (!got.size) return toast('O som está em silêncio.', 'erro')
+  commit(p => { for (const [id, v] of got) { const c = T.getClip(p, id); if (c) c.volume = v } }); toast('Volume igualado.')
 }

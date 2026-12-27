@@ -10,3 +10,5 @@ f(...L('color=0x2060ff:s=800x600:d=1'), '-frames:v', '1', 'foto.png'); f(...L('s
 f('-i', '../voz.ogg', '-ar', '48000', '-ac', '1', 'voz.wav')
 f('-i', 'voz.wav', ...L('anoisesrc=c=pink:a=0.06:r=48000:seed=3'), '-filter_complex', '[0][1]amix=2:duration=first:normalize=0', '-ac', '1', 'fala_ruido.wav')
 f(...L('color=0x303848:s=1280x720:r=30:d=20'), '-i', 'fala_ruido.wav', '-shortest', ...X, '-c:a', 'aac', 'fala.mp4')
+f(...L('testsrc2=s=640x360:r=30:d=2', 'smptebars=s=640x360:r=30:d=1.5', 'mandelbrot=s=640x360:r=30'), '-filter_complex', '[2]trim=duration=2.5,setpts=PTS-STARTPTS[m];[0][1][m]concat=n=3,format=yuv420p', '-c:v', 'libx264', '-g', '60', 'cenas.mp4')
+f('-i', 'voz.wav', '-i', 'voz.wav', ...L('anoisesrc=c=pink:a=0.01:r=48000:seed=5', 'testsrc2=s=640x360:r=30:d=60'), '-filter_complex', '[0]apad=pad_dur=2[a];[a][1]concat=n=2:v=0:a=1,volume=0.15[b];[b][2]amix=2:duration=first:normalize=0[o]', '-map', '3:v', '-map', '[o]', '-shortest', ...X, '-c:a', 'aac', 'pausas.mp4')

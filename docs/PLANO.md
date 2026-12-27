@@ -1,6 +1,6 @@
 # TEKU EDITOR: auditoria, mercado e plano
 
-Atualizado em 27/12/2026, versão 1.1.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
+Atualizado em 27/12/2026, versão 1.2.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
 
 ## 1. Auditoria da versão 1.0
 
@@ -18,7 +18,7 @@ Atualizado em 27/12/2026, versão 1.1.0. Situação: ✅ pronto e testado · �
 | Cor limitada a controles simples, sem máscaras | ✅ corrigido na 1.1 |
 | Vídeos 4K pesados são reproduzidos do original, sem proxy | ⬜ etapa 4 |
 | Em telas baixas, o botão Exportar ficava fora da janela | ✅ corrigido na 1.1 |
-| Só um clipe pode ser selecionado por vez | ⬜ etapa 3 |
+| Só um clipe podia ser selecionado por vez | ✅ corrigido na 1.2 |
 | H.264 no Android depende do codificador do aparelho; não testado em celular físico | 🟡 aguarda teste |
 | Instalador sem certificado; chave do APK é pública | 🟡 decisão do dono do projeto |
 
@@ -43,11 +43,11 @@ Fontes: [CapCut](https://bigvu.tv/blog/capcut-free-vs-pro-what-2026s-restructure
 
 ## 3. Recursos por categoria
 
-**Essenciais.** ✅ Corte, trilhas, camadas, chroma key, recorte, opacidade, congelar, inverter, velocidade, keyframes, transições, áudio completo, textos, SRT, legendas, exportação de 480p a 4K, biblioteca de mídia, histórico, salvamento e recuperação. ⬜ Seleção de vários clipes.
+**Essenciais.** ✅ Corte, trilhas, camadas, chroma key, recorte, opacidade, congelar, inverter, velocidade, keyframes, transições, áudio completo, textos, SRT, legendas, exportação de 480p a 4K, biblioteca de mídia, histórico, salvamento e recuperação, seleção de vários clipes, copiar e colar.
 
 **Profissionais.** ✅ Máscaras (retângulo, oval, metade, faixa), curvas RGB, LUT .cube, exposição, filtros próprios, marcadores, qualidade da prévia, predefinições de exportação, taxa do áudio, atalhos configuráveis. 🟡 H.265 (depende do aparelho, não confirmado). ⬜ Proxy, estabilização, curva de velocidade, multicâmera.
 
-**Inteligência artificial.** ✅ Legendas em português e remoção de ruído. 🟡 Modelo de legendas "Preciso" (não testado). ⬜ Corte de silêncios, detecção de cenas, melhoria de voz, remoção de fundo, reenquadramento, sugestões.
+**Inteligência artificial.** ✅ Legendas em português, remoção de ruído, corte de silêncios (detector de fala), detecção de cenas (análise de imagem, sem rede neural) e melhoria de voz (remoção de ruído mais tratamento de áudio). 🟡 Modelo de legendas "Preciso" (não testado). ⬜ Remoção de fundo, reenquadramento, sugestões.
 
 **Diferenciais.** ✅ IA local sem créditos, sem marca d'água, projeto `.teku` entre Windows e Android, capítulos do YouTube a partir dos marcadores.
 
@@ -55,7 +55,7 @@ Fontes: [CapCut](https://bigvu.tv/blog/capcut-free-vs-pro-what-2026s-restructure
 
 1. ✅ **Identidade e interface.** Logotipo oficial em ícones, abertura, início, Sobre e instalador; azul, ciano e roxo; barra superior; biblioteca, marcadores e histórico; temas; escala; painéis ajustáveis; atalhos.
 2. ✅ **Imagem e cor.** Máscaras, curvas, LUT, exposição, filtros próprios.
-3. ⬜ **Edição rápida com IA.** Corte de silêncios, detecção de cenas, melhoria de voz, seleção de vários clipes. É a de maior impacto agora: reaproveita o detector de fala que já existe.
+3. ✅ **Edição rápida.** Corte de silêncios com conferência na linha do tempo, detecção de cenas, melhoria de voz, volume igualado (LUFS), seleção de vários clipes, copiar e colar.
 4. ⬜ **Projetos pesados.** Proxy, cache de prévia, curva de velocidade.
 5. ⬜ **IA de imagem.** Remoção de fundo e reenquadramento automático. Exige modelo maior e teste em celulares reais.
 6. ⬜ **Avançado.** Estabilização, modelos de projeto, multicâmera.

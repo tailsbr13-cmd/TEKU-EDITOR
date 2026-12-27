@@ -138,3 +138,50 @@ function biquad(type: 'low' | 'high' | 'peak', f: number, gain: number) {
 export function limit(x: Float32Array) {
   for (let i = 0; i < x.length; i++) { const v = x[i], a = Math.abs(v); if (a > 0.8) x[i] = Math.sign(v) * (0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2)) }
 }
+
+type Bq = { c: number[]; z: Float64Array }
+const bq = (c: number[]): Bq => ({ c, z: new Float64Array(4) })
+function run({ c: [b0, b1, b2, a1, a2], z }: Bq, s: Stereo) {
+  for (let ch = 0; ch < 2; ch++) { const x = s[ch]; let z1 = z[ch * 2], z2 = z[ch * 2 + 1]; for (let i = 0; i < x.length; i++) { const v = x[i], y = b0 * v + z1; z1 = b1 * v - a1 * y + z2; z2 = b2 * v - a2 * y; x[i] = y } z[ch * 2] = z1; z[ch * 2 + 1] = z2 }
+}
+const highpass = (f: number) => { const w = 2 * Math.PI * f / SR, cs = Math.cos(w), al = Math.sin(w) / Math.SQRT2, a0 = 1 + al; return [(1 + cs) / 2 / a0, -(1 + cs) / a0, (1 + cs) / 2 / a0, -2 * cs / a0, (1 - al) / a0] }
+/**
+ * Tratamento de voz: corta graves de ambiente, limpa o abafado, realça a presença,
+ * controla os "s" e nivela trechos baixos e altos com um compressor.
+ */
+export class VoiceEnhancer {
+  private f: Bq[]; private env = 0; private es = 0; private side = bq(highpass(5500)); private g: number; private k: number
+  constructor(amount: number, gain: number) {
+    this.k = Math.min(1, Math.max(0, amount)); this.g = Math.pow(gain, this.k)
+    this.f = [bq(highpass(75)), bq(biquad('peak', 260, -3.5 * this.k)), bq(biquad('peak', 3300, 3.5 * this.k)), bq(biquad('high', 9000, 2 * this.k))]
+  }
+  process(s: Stereo) {
+    if (this.k <= 0) return
+    for (const f of this.f) run(f, s)
+    const [l, r] = s, n = l.length, side: Stereo = [l.slice(), r.slice()]; run(this.side, side)
+    const at = 1 - Math.exp(-1 / (SR * 0.006)), re = 1 - Math.exp(-1 / (SR * 0.16)), fa = 1 - Math.exp(-1 / (SR * 0.001)), fr = 1 - Math.exp(-1 / (SR * 0.05))
+    const th = 0.09, ratio = 1 - 1 / (1 + 2 * this.k), make = Math.pow(10, 3.5 * this.k / 20)
+    for (let i = 0; i < n; i++) {
+      const a = l[i] * this.g, b = r[i] * this.g, e = (a * a + b * b) / 2; this.env += (e - this.env) * (e > this.env ? at : re)
+      const h = (side[0][i] ** 2 + side[1][i] ** 2) / 2 * this.g * this.g; this.es += (h - this.es) * (h > this.es ? fa : fr)
+      const v = Math.sqrt(this.env), z = Math.sqrt(this.es)
+      let q = v > th ? Math.pow(th / v, ratio) : 1
+      if (z > 0.05) q *= 1 - this.k * (1 - Math.pow(0.05 / z, 0.4))
+      l[i] = a * q * make; r[i] = b * q * make
+    }
+  }
+}
+/** Volume percebido (ITU-R BS.1770, em LUFS), com descarte de silêncios. */
+export class Loudness {
+  private pre = bq([1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585]); private rlb = bq([1, -2, 1, -1.99004745483398, 0.99007225036621]); private acc = 0; private n = 0; private b: number[] = []; peak = 0
+  add(s: Stereo) {
+    const w: Stereo = [s[0].slice(), s[1].slice()]; for (const x of s) for (const v of x) if (Math.abs(v) > this.peak) this.peak = Math.abs(v)
+    run(this.pre, w); run(this.rlb, w)
+    for (let i = 0; i < w[0].length; i++) { this.acc += w[0][i] ** 2 + w[1][i] ** 2; if (++this.n === SR / 10) { this.b.push(this.acc / this.n); this.acc = 0; this.n = 0 } }
+  }
+  get value() {
+    const m = this.b.map((_, i, a) => i < 3 ? 0 : (a[i] + a[i - 1] + a[i - 2] + a[i - 3]) / 4).slice(3), L = (x: number) => -0.691 + 10 * Math.log10(x), avg = (x: number[]) => x.reduce((p, q) => p + q, 0) / x.length
+    const loud = m.filter(x => x > 0 && L(x) > -70); if (!loud.length) return -Infinity
+    const gate = L(avg(loud)) - 10; return L(avg(loud.filter(x => L(x) > gate)))
+  }
+}
