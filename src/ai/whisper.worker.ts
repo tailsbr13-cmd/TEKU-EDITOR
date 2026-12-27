@@ -15,14 +15,16 @@ self.onmessage = async (e: MessageEvent<{ id: number; type: 'load' | 'run'; mode
     if (loaded !== model) {
       await pipe?.dispose(); pipe = null
       const files = new Map<string, { l: number; t: number }>()
-      pipe = await pipeline('automatic-speech-recognition', model, {
+      const load = () => pipeline('automatic-speech-recognition', model, {
         device: 'wasm', dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },
         progress_callback: (p: { status: string; file?: string; loaded?: number; total?: number }) => {
           if (p.status !== 'progress' || !p.file || !p.total) return
           files.set(p.file, { l: p.loaded ?? 0, t: p.total }); let l = 0, t = 0; files.forEach(f => { l += f.l; t += f.t })
           self.postMessage({ id, progress: l / t, bytes: t })
         },
-      }) as AutomaticSpeechRecognitionPipeline
+      }) as Promise<AutomaticSpeechRecognitionPipeline>
+      // cache do navegador corrompido (queda de energia, disco cheio) não pode impedir o modelo que já vem no aplicativo
+      try { pipe = await load() } catch (e) { if (!env.useBrowserCache) throw e; env.useBrowserCache = false; pipe = await load() }
       loaded = model
     }
     if (type === 'load') { self.postMessage({ id, ok: true }); return }

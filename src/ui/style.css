@@ -151,3 +151,6 @@ textarea,.field input,select{width:100%;background:var(--bg);border:1px solid va
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 .rail .exp,.btn.main.grad,.new.grad{color:#0a0820}
 @media (min-width:1000px) and (min-height:521px){.toasts{top:62px}}
+/* janelas nunca passam da tela: o conteúdo rola e os botões finais ficam sempre à vista */
+.veil{grid-template-rows:minmax(0,1fr)}.modal{max-height:100%;min-height:0}.modal-b{min-height:0}
+.modal footer{position:sticky;bottom:-20px;margin:0 -20px -20px;padding:12px 20px;background:var(--panel);z-index:2}

@@ -63,7 +63,7 @@ function useWide() { const [w, set] = useState(() => matchMedia(WIDE).matches); 
 /** Divisória arrastável entre painéis. Duplo clique volta ao tamanho padrão. */
 function Split({ kind }: { kind: 'panel' | 'lib' | 'tl' }) {
   const by = (dx: number, dy: number, o: ReturnType<typeof usePrefs.getState>) => {
-    const flip = o.side === 'esquerda' ? -1 : 1, lim = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v)), max = innerWidth * 0.36 / o.scale
+    const flip = o.side === 'esquerda' ? -1 : 1, lim = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v)), max = Math.max(340, innerWidth * 0.4 / o.scale)
     if (kind === 'panel') setPrefs({ panelW: lim(o.panelW - dx * flip / o.scale, 250, max) }); else if (kind === 'lib') setPrefs({ libW: lim(o.libW + dx * flip / o.scale, 180, max) }); else setPrefs({ tlH: lim(o.tlH - dy / innerHeight, 0.18, 0.62) })
   }
   const down = (e: React.PointerEvent) => { e.preventDefault(); const o = { ...usePrefs.getState() }, x = e.clientX, y = e.clientY, m = (v: PointerEvent) => by(v.clientX - x, v.clientY - y, o), u = () => { removeEventListener('pointermove', m); removeEventListener('pointerup', u) }; addEventListener('pointermove', m); addEventListener('pointerup', u) }

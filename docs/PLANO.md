@@ -17,6 +17,7 @@ Atualizado em 27/12/2026, versão 1.1.0. Situação: ✅ pronto e testado · �
 | Painéis fixos, só tema escuro, atalhos fixos | ✅ corrigido na 1.1 |
 | Cor limitada a controles simples, sem máscaras | ✅ corrigido na 1.1 |
 | Vídeos 4K pesados são reproduzidos do original, sem proxy | ⬜ etapa 4 |
+| Em telas baixas, o botão Exportar ficava fora da janela | ✅ corrigido na 1.1 |
 | Só um clipe pode ser selecionado por vez | ⬜ etapa 3 |
 | H.264 no Android depende do codificador do aparelho; não testado em celular físico | 🟡 aguarda teste |
 | Instalador sem certificado; chave do APK é pública | 🟡 decisão do dono do projeto |
