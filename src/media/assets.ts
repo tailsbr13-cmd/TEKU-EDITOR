@@ -35,7 +35,7 @@ export async function importFile(f: File, onProgress?: (k: number, step: string)
     const est = await navigator.storage?.estimate?.().catch(() => null)
     if (est?.quota && est.quota - (est.usage ?? 0) < f.size * 1.02) throw new Error(`Espaço insuficiente para importar "${f.name}". Libere armazenamento e tente de novo.`)
     a.path = `${id}.${(f.name.split('.').pop() || 'bin').toLowerCase()}`
-    await saveMedia(a.path, f, k => onProgress?.(k, 'Copiando'))
+    try { await saveMedia(a.path, f, k => onProgress?.(k, 'Copiando')) } catch (e) { throw (e as Error).name === 'QuotaExceededError' ? new Error(`Espaço insuficiente para importar "${f.name}". Libere armazenamento e tente de novo.`) : e }
   }
   signal?.throwIfAborted()
   try { await probe(a) }
@@ -103,6 +103,15 @@ const pending = new Map<string, Promise<void>>()
 export const getVisuals = (id: string) => visuals.get(id)
 const listeners = new Set<() => void>()
 export const onVisuals = (f: () => void) => { listeners.add(f); return () => { listeners.delete(f) } }
+/** A interface informa quando a prévia está tocando; miniaturas e ondas então cedem a vez. */
+export const background = { busy: () => false }
+let lastPause = 0
+async function breathe() {
+  if (background.busy()) await new Promise(r => setTimeout(r, 120))
+  else if (performance.now() - lastPause > 12) await new Promise(r => setTimeout(r))
+  else return
+  lastPause = performance.now()
+}
 let queue: Promise<unknown> = Promise.resolve()
 
 export function ensureVisuals(a: Asset) {
@@ -139,14 +148,14 @@ async function buildDerived(a: Asset, partial: (v: Visuals) => void): Promise<De
       const t0 = await v.getFirstTimestamp()
       const ts = Array.from({ length: d.n }, (_, i) => t0 + (i + 0.5) * a.dur / d.n)
       let i = 0
-      for await (const f of sink.canvasesAtTimestamps(ts)) { if (f) g.drawImage(f.canvas, i * d.tw, 0); i++ }
+      for await (const f of sink.canvasesAtTimestamps(ts)) { if (f) g.drawImage(f.canvas, i * d.tw, 0); i++; await breathe() }
       d.strip = await c.convertToBlob({ type: 'image/webp', quality: 0.75 })
       partial({ ...d, img: await createImageBitmap(d.strip) })
     }
     const s = a.hasAudio ? await input.getPrimaryAudioTrack() : null
     if (s) {
       const peaks = new Uint8Array(Math.ceil(a.dur * d.pps) + 1)
-      let buf = new Float32Array(0)
+      let buf = new Float32Array(0), n = 0
       for await (const x of new AudioSampleSink(s).samples()) {
         if (buf.length < x.numberOfFrames) buf = new Float32Array(x.numberOfFrames)
         x.copyTo(buf, { planeIndex: 0, format: 'f32-planar' })
@@ -154,7 +163,7 @@ async function buildDerived(a: Asset, partial: (v: Visuals) => void): Promise<De
           const k = Math.floor((x.timestamp + i / x.sampleRate) * d.pps), p = Math.min(255, Math.abs(buf[i]) * 255)
           if (k >= 0 && k < peaks.length && p > peaks[k]) peaks[k] = p
         }
-        x.close()
+        x.close(); if (++n % 24 === 0) await breathe()
       }
       d.peaks = peaks
     }

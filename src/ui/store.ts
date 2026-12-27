@@ -4,7 +4,7 @@ import type { Project } from '../core/types'
 import { getClip, projectDur } from '../core/timeline'
 import { Player } from '../engine/player'
 import { put, del, pushVersion, saveProject } from '../media/db'
-import { ensureVisuals } from '../media/assets'
+import { background, ensureVisuals } from '../media/assets'
 import { loadFonts } from './fonts'
 import type { SaveResult } from '../media/platform'
 enablePatches(); setAutoFreeze(true)
@@ -30,6 +30,7 @@ export const st = () => useStore.getState()
 export const clock = { t: 0, subs: new Set<(t: number) => void>() }
 export const player = new Player(() => st().project)
 player.onTime = t => { clock.t = t; clock.subs.forEach(f => f(t)) }
+background.busy = () => player.playing
 player.onState = playing => st().set({ playing })
 player.onError = m => toast(m, 'erro')
 

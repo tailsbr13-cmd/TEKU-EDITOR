@@ -20,7 +20,7 @@ export class Player {
   playing = false; time = 0; level = 0
   onTime?: (t: number) => void; onState?: (playing: boolean) => void; onError?: (m: string) => void
   private comp?: Compositor; private prov = new PreviewProvider(() => this.invalidate())
-  private ctx?: AudioContext; private master?: GainNode; private mixer = new RemoteMixer(); private started = false
+  private ctx?: AudioContext; private master?: GainNode; private mixer = new RemoteMixer(); private started = false; private waiting = 0; private ready = 0; private drawn = 0; private timer = 0
   private t0 = 0; private c0 = 0; private next = 0; private raf = 0; private dirty = false; private run = 0
   private sources = new Set<AudioBufferSourceNode>(); private levels: { at: number; v: number }[] = []
   constructor(private getProject: () => Project | null) {}
@@ -64,30 +64,35 @@ export class Player {
   private startAudio() {
     this.run++; this.started = false
     this.t0 = this.time; this.c0 = 0; this.next = Math.round(this.time * SR)
-    void this.fill(this.run)
+    this.waiting = 0; this.ready = this.next; this.pump(this.run)
+    clearInterval(this.timer); this.timer = window.setInterval(() => this.pump(this.run), 80)
   }
-  private async fill(run: number) {
-    // mantém ~0,8 s de som pronto à frente
-    while (this.playing && run === this.run) {
-      const c = this.ctx!, p = this.getProject()
-      const ahead = this.started ? this.c0 + (this.next / SR - this.t0) - c.currentTime : 0
-      if (!p || ahead > 0.8) { await new Promise(r => setTimeout(r, 60)); continue }
-      const from = this.next; this.next += CHUNK
-      const asked = performance.now(), [l, r] = await this.mixer.render(p, from, CHUNK), took = (performance.now() - asked) / 1000
-      if (run !== this.run || !this.playing) return
-      const b = c.createBuffer(2, CHUNK, SR); b.copyToChannel(l as Float32Array<ArrayBuffer>, 0); b.copyToChannel(r as Float32Array<ArrayBuffer>, 1)
-      const at = this.c0 + from / SR - this.t0
-      // o relógio só parte quando o primeiro som está pronto; se o aparelho atrasar, ele espera em vez de cortar
-      if (!this.started) { this.started = true; this.c0 = c.currentTime + 0.1 + Math.min(0.6, Math.max(0, took - 0.1) * 1.5) }
-      else if (at < c.currentTime) this.c0 += c.currentTime - at + 0.35
-      const s = c.createBufferSource(); s.buffer = b; s.connect(this.master!); s.onended = () => this.sources.delete(s)
-      const when = this.c0 + from / SR - this.t0
-      s.start(when); this.sources.add(s)
-      let pk = 0; for (let i = 0; i < CHUNK; i += 8) pk = Math.max(pk, Math.abs(l[i]), Math.abs(r[i]))
-      this.levels.push({ at: when, v: pk })
+  /**
+   * Mantém ~1 s de som encomendado à frente. Os pedidos vão em paralelo para o processo de áudio:
+   * mesmo com a tela lenta, vários trechos chegam de uma vez e o som não falha.
+   */
+  private pump(run: number) {
+    const p = this.getProject(), c = this.ctx
+    if (!p || !c || !this.playing || run !== this.run) return
+    const now = this.started ? this.t0 + c.currentTime - this.c0 : this.t0
+    while (this.waiting < 8 && this.next / SR - now < 1) {
+      const from = this.next, asked = performance.now(); this.next += CHUNK; this.waiting++
+      void this.mixer.render(p, from, CHUNK).then(d => { if (run !== this.run) return; this.waiting--; this.schedule(from, d, (performance.now() - asked) / 1000); this.pump(run) })
     }
   }
-  private stopAudio() { this.run++; this.sources.forEach(s => { try { s.stop() } catch { /* já parou */ } }); this.sources.clear(); this.levels = [] }
+  private schedule(from: number, [l, r]: [Float32Array, Float32Array], took: number) {
+    const c = this.ctx!, b = c.createBuffer(2, CHUNK, SR); b.copyToChannel(l as Float32Array<ArrayBuffer>, 0); b.copyToChannel(r as Float32Array<ArrayBuffer>, 1)
+    const at = this.c0 + from / SR - this.t0
+    // o relógio só parte quando o primeiro som está pronto; se o aparelho atrasar, ele espera em vez de cortar
+    if (!this.started) { this.started = true; this.c0 = c.currentTime + 0.1 + Math.min(0.4, Math.max(0, took - 0.1)) }
+    else if (at < c.currentTime) this.c0 += c.currentTime - at + 0.25
+    const s = c.createBufferSource(); s.buffer = b; s.connect(this.master!); s.onended = () => this.sources.delete(s)
+    const when = this.c0 + from / SR - this.t0
+    s.start(when); this.sources.add(s); this.ready = from + CHUNK
+    let pk = 0; for (let i = 0; i < CHUNK; i += 8) pk = Math.max(pk, Math.abs(l[i]), Math.abs(r[i]))
+    this.levels.push({ at: when, v: pk })
+  }
+  private stopAudio() { this.run++; clearInterval(this.timer); this.sources.forEach(s => { try { s.stop() } catch { /* já parou */ } }); this.sources.clear(); this.levels = [] }
   private loop = () => {
     if (!this.playing) return
     const p = this.getProject(); if (!p) return this.pause()
@@ -96,7 +101,10 @@ export class Player {
     while (this.levels.length > 1 && this.levels[1].at <= now) this.levels.shift()
     this.level = this.levels[0]?.v ?? 0
     if (this.time >= projectDur(p)) { this.time = projectDur(p); this.pause(); this.onTime?.(this.time); return }
-    this.draw(); this.onTime?.(this.time)
+    // som primeiro: com pouca reserva, a imagem abre mão de quadros para o processador dar conta do áudio
+    const ahead = this.started ? this.c0 + this.ready / SR - this.t0 - now : 0, t = performance.now()
+    if (ahead > 0.4 || t - this.drawn > (ahead > 0.15 ? 180 : 400)) { this.draw(); this.drawn = t }
+    this.onTime?.(this.time)
     this.raf = requestAnimationFrame(this.loop)
   }
   pause() {

@@ -75,6 +75,9 @@ await test('importar vídeos, foto, camada e música', async () => {
   await sel(null); await seek(0); await files(pad('Áudio'), ['musica.mp3']); ok((await project()).tracks.at(-1).kind === 'audio', 'trilha')
 })
 await test('reproduzir com áudio e relógio correto', async () => { await seek(0); await pg.getByLabel('Reproduzir').click(); await sleep(1500); const t = await ev(async () => { const a = __teku.clock.t, n = performance.now(); await new Promise(r => setTimeout(r, 2000)); return [(__teku.clock.t - a) / (performance.now() - n) * 1000, __teku.player.level, a] }); await pg.getByLabel('Pausar').click(); ok(t[2] > .1 && Math.abs(t[0] - 1) < .08, `ritmo ${t}`); ok(t[1] > .05, `nível ${t[1]}`) })
+await test('som não falha com a tela lenta (250 ms por quadro)', async () => {
+  const r = await ev(async () => { const P = __teku.player, d = P.draw; P.draw = function () { const n = performance.now(); while (performance.now() - n < 250); return d.call(this) }; P.seek(0); await P.play(); await new Promise(r => setTimeout(r, 2500)); const a = P.time, n = performance.now(); await new Promise(r => setTimeout(r, 3000)); const v = (P.time - a) / (performance.now() - n) * 1000; P.pause(); delete P.draw; return v }); ok(Math.abs(r - 1) < .08, 'ritmo ' + r)
+})
 await test('exportar MP4 e conferir quadros, cor e som', async () => {
   const f = await save('a'), i = probe(f), v = i.streams.find(s => s.codec_type === 'video'), s = i.streams.find(s => s.codec_type === 'audio')
   ok(v.codec_name === 'h264' && v.width === 854 && v.height === 480, `${v.codec_name} ${v.width}x${v.height}`); ok(+v.nb_read_frames === 420, `quadros ${v.nb_read_frames}`); ok(s && Math.abs(+s.duration - 14) < .1, 'duração do som')
