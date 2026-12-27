@@ -19,8 +19,9 @@ for fase in "" --voz --ia; do
     [ $R -ne 75 ] && [ $R -ne 124 ] && break
     religar $i
   done
-  [ $R -ne 0 ] && break
+  [ $R -ne 0 ] && RUIM=$R
 done
+R=${RUIM:-0}
 kill $L 2> /dev/null
 [ $R -ne 0 ] && grep -iE "br.teku|chromium|lowmemory|FATAL|DEBUG  *\(" $O/logcat.txt | grep -v StrictMode | tail -60
 exit $R

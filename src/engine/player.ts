@@ -73,13 +73,13 @@ export class Player {
       const ahead = this.started ? this.c0 + (this.next / SR - this.t0) - c.currentTime : 0
       if (!p || ahead > 0.8) { await new Promise(r => setTimeout(r, 60)); continue }
       const from = this.next; this.next += CHUNK
-      const [l, r] = await this.mixer.render(p, from, CHUNK)
+      const asked = performance.now(), [l, r] = await this.mixer.render(p, from, CHUNK), took = (performance.now() - asked) / 1000
       if (run !== this.run || !this.playing) return
       const b = c.createBuffer(2, CHUNK, SR); b.copyToChannel(l as Float32Array<ArrayBuffer>, 0); b.copyToChannel(r as Float32Array<ArrayBuffer>, 1)
       const at = this.c0 + from / SR - this.t0
       // o relógio só parte quando o primeiro som está pronto; se o aparelho atrasar, ele espera em vez de cortar
-      if (!this.started) { this.started = true; this.c0 = c.currentTime + 0.1 }
-      else if (at < c.currentTime) this.c0 += c.currentTime - at + 0.15
+      if (!this.started) { this.started = true; this.c0 = c.currentTime + 0.1 + Math.min(0.6, Math.max(0, took - 0.1) * 1.5) }
+      else if (at < c.currentTime) this.c0 += c.currentTime - at + 0.35
       const s = c.createBufferSource(); s.buffer = b; s.connect(this.master!); s.onended = () => this.sources.delete(s)
       const when = this.c0 + from / SR - this.t0
       s.start(when); this.sources.add(s)
