@@ -16,7 +16,7 @@ import { Mark, time } from './widgets'
 export async function goBack() { const s = st(); if (s.sheet) s.set({ sheet: null }); else if (s.tool) s.set({ tool: null }); else if (s.sel || s.picking) s.set({ sel: null, multi: [], picking: false }); else if (s.job && !s.job.error) toast('Aguarde ou cancele a tarefa atual antes de sair.', 'erro'); else await closeProject() }
 
 export function Editor() {
-  const past = useStore(s => s.past.length), fut = useStore(s => s.future.length), playing = useStore(s => s.playing), sel = useStore(s => s.sel), missing = useStore(s => s.missing), multi = useStore(s => s.multi), picking = useStore(s => s.picking), p = useStore(s => s.project)!
+  const past = useStore(s => s.past.length), fut = useStore(s => s.future.length), playing = useStore(s => s.playing), sel = useStore(s => s.sel), tool = useStore(s => s.tool), missing = useStore(s => s.missing), multi = useStore(s => s.multi), picking = useStore(s => s.picking), p = useStore(s => s.project)!
   const [over, setOver] = useState(false), wide = useWide(), lib = usePrefs(x => x.lib), side = usePrefs(x => x.side), docked = wide && lib
   const drop = (e: React.DragEvent) => {
     e.preventDefault(); setOver(false)
@@ -36,7 +36,7 @@ export function Editor() {
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
   }, [])
   const c = T.getClip(p, sel)
-  return <div className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
+  return <div className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''} ${tool === 'trans' ? 'gallery' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
     <nav className="rail" aria-label="Projeto">
       <button onClick={() => void goBack()} aria-label="Voltar" title="Voltar"><ChevronLeft /></button><span className="brand"><Mark size={30} /><b>{p.name}</b></span>
       <button onClick={undo} disabled={!past} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><Undo2 /></button><button onClick={redo} disabled={!fut} aria-label="Refazer" title="Refazer (Ctrl+Y)"><Redo2 /></button>

@@ -7,10 +7,11 @@ import * as T from '../core/timeline'
 import type { Adjust, Clip, Ease } from '../core/types'
 import { adj0, chroma0, style0, tf0 } from '../core/factory'
 import { PRESETS, applyPreset } from '../core/presets'
-import { ANIMS_INOUT, ANIMS_LOOP, BLENDS, EFFECTS, FILTERS, TRANSITIONS } from '../engine/looks'
+import { ANIMS_INOUT, ANIMS_LOOP, BLENDS, EFFECTS, FILTERS } from '../engine/looks'
 import { ACCEPT } from '../media/assets'
 import { clock, commit, player, st, useStore } from './store'
 import * as A from './actions'
+import { TransPicker } from './TransPicker'
 import { Group, Scenes, Silence, Voice } from './Smart'
 import { CurvesEd, LutEd, MaskEd, MyLooks } from './ColorTools'
 import { Chips, Color, Row, Seg, Slider, Toggle } from './widgets'
@@ -99,7 +100,7 @@ function Editor({ c, tool }: { c: Clip; tool: string }) {
       <Slider label="Alcance" value={c.chroma.similarity} def={0.35} min={0.02} max={1} onChange={v => edit(x => { x.chroma.similarity = v }, 'c1')} /><Slider label="Suavidade" value={c.chroma.smooth} def={0.12} min={0} max={1} onChange={v => edit(x => { x.chroma.smooth = v }, 'c2')} /><Slider label="Limpar reflexo" value={c.chroma.spill} def={0.5} min={0} max={1} onChange={v => edit(x => { x.chroma.spill = v }, 'c3')} /></>}</>
     case 'blend': return <Blending c={c} />
     case 'anim': return <Anims c={c} />
-    case 'trans': return <Trans c={c} />
+    case 'trans': return <TransPicker c={c} />
     case 'dur': return <Slider label="Duração" value={c.dur} def={4} min={0.2} max={30} step={0.1} fmt={v => v.toFixed(1)} onChange={v => commit(p => T.trimClip(p, c.id, 'r', T.getClip(p, c.id)!.start + v), 'dur')} />
     case 'effect': return <Effect c={c} />
     case 'text': return <TextEdit c={c} />
@@ -180,13 +181,6 @@ function Anims({ c }: { c: Clip }) {
   const [w, setW] = useState<'animIn' | 'animOut' | 'animLoop'>('animIn'), a = c[w], loop = w === 'animLoop'
   const play = () => { const t = w === 'animOut' ? T.end(c) - a.dur - 0.2 : c.start; player.pause(); player.seek(Math.max(0, t)); void player.play() }
   return <><Seg value={w} options={[['animIn', 'Entrada'], ['animLoop', 'Contínua'], ['animOut', 'Saída']]} onChange={setW} /><Chips items={loop ? ANIMS_LOOP : ANIMS_INOUT.filter(x => c.type === 'text' || x[0] !== 'type')} value={a.id} onPick={id => { edit(x => { x[w].id = id }); play() }} />{a.id !== 'none' && <Slider label={loop ? 'Ciclo' : 'Duração'} value={a.dur} def={loop ? 1 : 0.5} min={0.1} max={loop ? 6 : Math.min(5, c.dur)} step={0.05} fmt={v => v.toFixed(1)} onChange={v => edit(x => { x[w].dur = v }, 'ad')} />}</>
-}
-function Trans({ c }: { c: Clip }) {
-  const main = T.mainClips(st().project!), i = main.findIndex(x => x.id === c.id), max = i > 0 ? Math.max(0.1, Math.min(main[i - 1].dur, c.dur, 5) * 0.9) : 1
-  const set = (f: (x: Clip) => void, key = '') => { commit(p => { const b = T.mainPositions(p); f(T.getClip(p, c.id)!); T.relayout(p, b) }, key); }
-  const play = () => { const x = T.getClip(st().project!, c.id)!; player.pause(); player.seek(Math.max(0, x.start - 0.4)); void player.play() }
-  return <><Chips items={[['none', 'Nenhuma'], ...TRANSITIONS.map(t => [t.id, t.name] as const)]} value={c.trans?.type ?? 'none'} onPick={id => { set(x => { if (id === 'none') delete x.trans; else x.trans = { type: id, dur: x.trans?.dur ?? Math.min(0.8, max) } }); if (id !== 'none') play() }} />
-    {c.trans && <><Slider label="Duração" value={c.trans.dur} def={0.8} min={0.1} max={max} step={0.05} fmt={v => v.toFixed(1)} onChange={v => set(x => { x.trans!.dur = v }, 'td')} /><button className="btn" onClick={() => { const tr = c.trans!; commit(p => { const b = T.mainPositions(p); T.mainClips(p).slice(1).forEach(x => { x.trans = { ...tr } }); T.relayout(p, b) }) }}>Usar em todas as emendas</button></>}</>
 }
 function Effect({ c }: { c: Clip }) {
   const e = c.effect!, set = (f: (x: NonNullable<Clip['effect']>) => void, k = '') => edit(x => f(x.effect!), k)

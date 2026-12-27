@@ -68,11 +68,13 @@ void main(){ vec4 s = texture(t, mix(uv, 1.-uv, uFlipUv))*uOp;
   if(uBlend==0){ o = s; return; }
   vec3 b = texture(uBack, gl_FragCoord.xy/uSizeF).rgb; vec3 c = s.a>0. ? s.rgb/s.a : vec3(0); o = vec4(mix(b, bl(b,c), s.a), 1.); }`
 
-const TR = ['fade', 'black', 'white', 'slideL', 'slideR', 'slideU', 'slideD', 'wipe', 'clock', 'circle', 'zoom', 'spin', 'blur', 'pixel', 'glitch', 'blinds']
+const TR = ['fade', 'black', 'white', 'slideL', 'slideR', 'slideU', 'slideD', 'wipe', 'clock', 'circle', 'zoom', 'spin', 'blur', 'pixel', 'glitch', 'blinds', 'flash', 'whip', 'shake', 'diag', 'doors', 'diamond', 'heart', 'ripple', 'leak', 'burn']
 export const transIndex = (id: string) => Math.max(0, TR.indexOf(id))
 export const TRANS = HEAD + `uniform sampler2D a, b; uniform float k; uniform int ty; uniform float ar;
 vec4 A(vec2 u){ return texture(a,clamp(u,0.,1.)); } vec4 B(vec2 u){ return texture(b,clamp(u,0.,1.)); }
 vec4 push(vec2 d){ vec2 u=uv+d*k; return (u.x>=0.&&u.x<=1.&&u.y>=0.&&u.y<=1.)?A(u):B(u-d); }
+float heart(vec2 p){ p.y = -p.y+.28; p.x = abs(p.x); if(p.y+p.x>1.) return sqrt(dot(p-vec2(.25,.75),p-vec2(.25,.75)))-.353553; vec2 q=p-vec2(0,1), r=p-.5*max(p.x+p.y,0.); return sqrt(min(dot(q,q),dot(r,r)))*sign(p.x-p.y); }
+float nz(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(rnd(i),rnd(i+vec2(1,0)),f.x),mix(rnd(i+vec2(0,1)),rnd(i+vec2(1,1)),f.x),f.y); }
 void main(){ float e = k*k*(3.-2.*k); vec2 c = uv-.5;
  if(ty==1||ty==2){ vec4 m=vec4(vec3(ty==1?0.:1.),1.); o = k<.5?mix(A(uv),m,k*2.):mix(m,B(uv),k*2.-1.); }
  else if(ty==3) o=push(vec2(1,0)); else if(ty==4) o=push(vec2(-1,0)); else if(ty==5) o=push(vec2(0,1)); else if(ty==6) o=push(vec2(0,-1));
@@ -84,6 +86,16 @@ void main(){ float e = k*k*(3.-2.*k); vec2 c = uv-.5;
  else if(ty==12){ float r=.045*sin(k*3.14159); vec4 s=vec4(0); for(int i=0;i<24;i++){ float f=float(i)*2.39996; vec2 d=vec2(cos(f),sin(f)*ar)*sqrt(float(i)/24.)*r; s+=mix(A(uv+d),B(uv+d),e);} o=s/24.; }
  else if(ty==13){ float n=mix(300.,14.,sin(k*3.14159)); vec2 g=vec2(n*ar,n); vec2 u=(floor(uv*g)+.5)/g; o=k<.5?A(u):B(u); }
  else if(ty==14){ float s=sin(k*3.14159); float r=rnd(vec2(floor(uv.y*18.),floor(k*14.))); vec2 d=vec2((r-.5)*.25*s*step(.45,r),0); vec2 q=vec2(.018*s,0); vec4 x=k<.5?A(uv+d):B(uv+d); float r1=(k<.5?A(uv+d+q):B(uv+d+q)).r, b1=(k<.5?A(uv+d-q):B(uv+d-q)).b; o=vec4(r1,x.g,b1,1.); }
+ else if(ty==16){ float s=1.-abs(k*2.-1.); o=k<.5?A(uv):B(uv); o.rgb=min(vec3(1.),o.rgb*(1.+3.*s*s)+s*s*s); }
+ else if(ty==17){ float s=sin(k*3.14159); vec4 q=vec4(0); for(int i=0;i<14;i++){ vec2 u=uv+vec2(e*3.+(float(i)/14.-.5)*.45*s,0.); vec2 f=vec2(1.-abs(mod(u.x,2.)-1.),u.y); q+=e<.5?A(f):B(vec2(1.-f.x,f.y)); } o=q/14.; }
+ else if(ty==18){ float s=sin(k*3.14159), n=floor(k*22.); vec2 d=(vec2(rnd(vec2(n,1.)),rnd(vec2(n,2.)))-.5)*.16*s; vec2 u=.5+c*(1.-.16*s)+d; o=k<.5?A(u):B(u); }
+ else if(ty==19){ float g=(uv.x+uv.y)*.5; o=mix(A(uv),B(uv),smoothstep(-.02,.02,k*1.04-.02-g)); }
+ else if(ty==20){ float x=abs(c.x), h=e*.5; vec2 u=vec2(uv.x+(c.x<0.?h:-h),uv.y); o=x<h?B(uv):A(u); if(x>=h) o.rgb*=1.-.35*e; }
+ else if(ty==21){ float d=abs(c.x)*ar+abs(c.y), r=e*(ar+1.)*.52; o=mix(B(uv),A(uv),smoothstep(r-.008,r+.008,d)); }
+ else if(ty==22){ float z=max(.0001,e*e*6.); float d=heart(c*vec2(ar,1.)/z*1.15)*z; o=k<=0.?A(uv):mix(B(uv),A(uv),smoothstep(-.006,.006,d)); if(k>=1.) o=B(uv); }
+ else if(ty==23){ float s=sin(k*3.14159); vec2 q=c*vec2(ar,1.); float l=length(q); vec2 d=normalize(q+1e-5)*sin(l*26.-k*22.)*.035*s/vec2(ar,1.); o=mix(A(uv+d),B(uv+d),e); }
+ else if(ty==24){ float s=sin(k*3.14159); vec2 p=vec2(mix(-.2,1.2,k),.35); float g=exp(-2.2*length((uv-p)*vec2(ar*.7,1.))), h=exp(-3.*length((uv-vec2(1.-p.x,.8))*vec2(ar*.7,1.))); o=mix(A(uv),B(uv),smoothstep(.35,.65,k)); o.rgb=1.-(1.-o.rgb)*(1.-min(vec3(1.),(vec3(1.,.55,.18)*g*1.7+vec3(1.,.2,.4)*h*1.3)*s)); }
+ else if(ty==25){ float n=nz(uv*vec2(ar,1.)*5.)*.65+nz(uv*vec2(ar,1.)*17.)*.35, q=k*1.24-.12, d=n-q; o=d>0.?A(uv):B(uv); float g=smoothstep(.09,0.,d)*step(0.,d); o.rgb=mix(o.rgb,vec3(1.,.45,.08)*(1.-smoothstep(.0,.05,d))+vec3(.06,.02,.0),g*(1.-step(1.,k))*step(.0001,k)); }
  else if(ty==15) o=mix(A(uv),B(uv),step(fract(uv.x*10.),k));
  else o=mix(A(uv),B(uv),k); }`
 

@@ -152,8 +152,8 @@ export function Timeline() {
           {solo && c.keys.map(k => <button key={k.t} className="tl-key" style={{ left: k.t * pps }} aria-label={`Keyframe em ${k.t.toFixed(2)} s`} onClick={() => player.seek(c.start + k.t)} />)}
         </div>
       })}
-      {!drag && main.slice(1).map((c, i) => c.start > lo && c.start < hi && Math.min(c.dur, main[i].dur) * pps > 30 &&
-        <button key={c.id} className={`tl-plus ${c.trans ? 'on' : ''}`} style={{ left: (c.start + (c.trans?.dur ?? 0) / 2) * pps, top: rows[0].y + rows[0].h / 2 }} aria-label="Transição" title="Transição" onClick={() => select(c.id, 'trans')}>{c.trans ? <Blend /> : <Plus />}</button>)}
+      {!drag && main.slice(1).map((c, i) => c.start > lo && c.start < hi && Math.min(c.dur, main[i].dur) * pps > 20 &&
+        <button key={c.id} className={`tl-plus ${c.trans ? 'on' : ''}`} style={{ left: (c.start + (c.trans?.dur ?? 0) / 2) * pps, top: rows[0].y + rows[0].h / 2 }} aria-label={c.trans ? 'Trocar transição' : 'Escolher transição'} title={c.trans ? 'Trocar transição' : 'Escolher transição'} onClick={() => select(c.id, 'trans')}>{c.trans ? <Blend /> : <Plus />}</button>)}
     </div>
     <div className="tl-heads"><div ref={heads}>{rows.map(({ t, y, h }) => {
       const A = t.kind === 'main' ? Film : t.kind === 'layer' ? Layers : t.kind === 'text' ? (t.name.startsWith('Leg') ? Captions : Type) : t.kind === 'effect' ? Sparkles : Music
@@ -218,6 +218,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
       g.fill()
     }
     if (c.type === 'audio' && (c.fadeIn || c.fadeOut)) { g.fillStyle = 'rgba(12,18,20,.45)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + c.fadeIn * v.pps, y); g.lineTo(x, y + r.h); const e = x + cw; g.moveTo(e, y); g.lineTo(e - c.fadeOut * v.pps, y); g.lineTo(e, y + r.h); g.fill() }
+    if (c.trans && kind === 'main' && !dr) { const tw = c.trans.dur * v.pps, m = g.createLinearGradient(x, 0, x + tw, 0); m.addColorStop(0, 'rgba(34,184,255,.75)'); m.addColorStop(1, 'rgba(232,107,255,.45)'); g.fillStyle = m; g.fillRect(x, y, tw, r.h) }
     const pv = v.preview?.id === c.id ? v.preview : null
     if (pv) {
       g.fillStyle = 'rgba(255,60,95,.62)'; for (const [q, e] of pv.ranges) g.fillRect(x + q * v.pps, y, Math.max(1, (e - q) * v.pps), r.h)

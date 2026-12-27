@@ -23,10 +23,12 @@ export const EFFECTS = [
   { id: 'wave', name: 'Ondas' }, { id: 'mirror', name: 'Espelho' }, { id: 'flash', name: 'Flash' }, { id: 'leak', name: 'Luz vazada' },
   { id: 'vignette', name: 'Vinheta' }, { id: 'edges', name: 'Contornos' }, { id: 'poster', name: 'Pôster' }, { id: 'negative', name: 'Negativo' },
 ]
-export const TRANSITIONS = [
-  { id: 'fade', name: 'Dissolver' }, { id: 'black', name: 'Preto' }, { id: 'white', name: 'Branco' }, { id: 'slideL', name: 'Empurrar ←' },
-  { id: 'slideR', name: 'Empurrar →' }, { id: 'slideU', name: 'Empurrar ↑' }, { id: 'slideD', name: 'Empurrar ↓' }, { id: 'wipe', name: 'Cortina' }, { id: 'clock', name: 'Relógio' },
-  { id: 'circle', name: 'Círculo' }, { id: 'zoom', name: 'Zoom' }, { id: 'spin', name: 'Giro' }, { id: 'blur', name: 'Desfoque' }, { id: 'pixel', name: 'Pixels' }, { id: 'glitch', name: 'Glitch' }, { id: 'blinds', name: 'Persiana' },
+export const TRANS_GROUPS = [['basica', 'Básicas'], ['mov', 'Movimento'], ['forma', 'Formas'], ['estilo', 'Estilo']] as const
+export const TRANSITIONS: { id: string; name: string; group: string }[] = [
+  { id: 'fade', name: 'Dissolver', group: 'basica' }, { id: 'black', name: 'Preto', group: 'basica' }, { id: 'white', name: 'Branco', group: 'basica' }, { id: 'blur', name: 'Desfoque', group: 'basica' }, { id: 'flash', name: 'Clarão', group: 'basica' },
+  { id: 'slideL', name: 'Empurrar ←', group: 'mov' }, { id: 'slideR', name: 'Empurrar →', group: 'mov' }, { id: 'slideU', name: 'Empurrar ↑', group: 'mov' }, { id: 'slideD', name: 'Empurrar ↓', group: 'mov' }, { id: 'whip', name: 'Chicote', group: 'mov' }, { id: 'zoom', name: 'Zoom', group: 'mov' }, { id: 'spin', name: 'Giro', group: 'mov' }, { id: 'shake', name: 'Tremida', group: 'mov' },
+  { id: 'wipe', name: 'Cortina', group: 'forma' }, { id: 'diag', name: 'Diagonal', group: 'forma' }, { id: 'doors', name: 'Portas', group: 'forma' }, { id: 'clock', name: 'Relógio', group: 'forma' }, { id: 'circle', name: 'Círculo', group: 'forma' }, { id: 'diamond', name: 'Losango', group: 'forma' }, { id: 'heart', name: 'Coração', group: 'forma' }, { id: 'blinds', name: 'Persiana', group: 'forma' },
+  { id: 'glitch', name: 'Glitch', group: 'estilo' }, { id: 'pixel', name: 'Pixels', group: 'estilo' }, { id: 'ripple', name: 'Ondulação', group: 'estilo' }, { id: 'leak', name: 'Luz de filme', group: 'estilo' }, { id: 'burn', name: 'Queimar', group: 'estilo' },
 ]
 export const BLENDS = [['normal', 'Normal'], ['multiply', 'Multiplicar'], ['screen', 'Clarear'], ['overlay', 'Sobrepor'], ['add', 'Somar'], ['darken', 'Escurecer'], ['lighten', 'Iluminar'], ['difference', 'Diferença'], ['softlight', 'Luz suave']] as const
 export const ANIMS_INOUT = [['none', 'Nenhuma'], ['fade', 'Surgir'], ['up', 'De baixo'], ['down', 'De cima'], ['left', 'Da direita'], ['right', 'Da esquerda'], ['zoom', 'Crescer'], ['shrink', 'Encolher'], ['pop', 'Pular'], ['spin', 'Girar'], ['type', 'Digitar']] as const
