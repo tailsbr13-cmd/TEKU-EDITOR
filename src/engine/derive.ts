@@ -24,7 +24,7 @@ export async function reverseMedia(a: Asset, from: number, to: number, onProgres
     if (video) { vs = new CanvasSource(canvas, avc ? { codec: 'avc', bitrate, keyFrameInterval: 0.5, hardwareAcceleration: avc } : { codec: 'vp8', bitrate, keyFrameInterval: 0.5 }); output.addVideoTrack(vs) }
     if (a.hasAudio) {
       const codec = !video ? 'pcm-s16' as const : avc && await canEncodeAudio('aac') ? 'aac' as const : 'opus' as const
-      as = new AudioSampleSource({ codec, ...(codec === 'pcm-s16' ? {} : { bitrate: 256000 }) }); output.addAudioTrack(as)
+      as = new AudioSampleSource({ codec, ...(codec === 'pcm-s16' ? {} : { bitrate: 192000 }) }); output.addAudioTrack(as)
     }
     await output.start()
     let ap = 0; const total = Math.round(len * SR)

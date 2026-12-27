@@ -1,0 +1,19 @@
+name: Mídias de teste
+description: Sintetiza uma voz natural em português e cria os vídeos usados nos testes
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v5
+      with: { python-version: '3.12' }
+    - shell: bash
+      env: { PYTHONUTF8: '1' }
+      run: |
+        [ "$RUNNER_OS" = Windows ] && export PATH="$PATH:/c/ProgramData/chocolatey/bin"
+        pip install -q piper-tts
+        B=https://huggingface.co/rhasspy/piper-voices/resolve/main/pt/pt_BR/faber/medium/pt_BR-faber-medium.onnx
+        curl -sfL "$B" -o v.onnx && curl -sfL "$B.json" -o v.onnx.json
+        printf 'Olá, tudo bem? Hoje vamos aprender a editar um vídeo completo no celular. É muito fácil e rápido.\n' > v.txt
+        python -m piper -m v.onnx -i v.txt -f v.wav
+        ffmpeg -v error -y -i v.wav -af "adelay=1000,apad=pad_dur=1" -ar 48000 -ac 1 -c:a libopus -b:a 64k tests/e2e/voz.ogg
+        rm -f v.*
+        node tests/e2e/make-media.mjs
