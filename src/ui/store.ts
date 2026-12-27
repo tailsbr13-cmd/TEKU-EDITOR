@@ -36,7 +36,7 @@ player.onError = m => toast(m, 'erro')
 
 let tid = 0
 export function toast(text: string, kind: Toast['kind'] = 'ok', action?: SaveResult) {
-  const id = ++tid; st().set({ toasts: [...st().toasts.slice(-2), { id, text, kind, action }] })
+  const id = ++tid; st().set({ toasts: [...st().toasts.slice(-1), { id, text, kind, action }] })
   setTimeout(() => dropToast(id), action ? 12000 : kind === 'erro' ? 8000 : 3500)
 }
 export const dropToast = (id: number) => st().set({ toasts: st().toasts.filter(t => t.id !== id) })

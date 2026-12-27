@@ -16,7 +16,7 @@ export function Prefs({ close }: { close: () => void }) {
   return <Modal title="Preferências do aplicativo" onClose={close} wide>
     <Row label="Tema"><Seg value={d.theme} options={[['escuro', 'Escuro'], ['claro', 'Claro']]} onChange={theme => setPrefs({ theme })} /></Row>
     <Slider label="Tamanho da interface (%)" value={d.scale} def={1} min={0.8} max={1.4} step={0.05} onChange={scale => setPrefs({ scale })} />
-    <Row label="Qualidade da prévia"><Seg value={d.quality} options={[['auto', 'Automática'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']]} onChange={quality => setPrefs({ quality })} /></Row><p className="hint">Se a reprodução travar, use Média ou Baixa. A exportação não muda.</p>
+    <Row label="Qualidade da prévia"><Seg value={d.quality} options={[['auto', 'Automática'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']]} onChange={quality => setPrefs({ quality })} /></Row><p className="hint">No Automática, o TEKU reduz a prévia sozinho quando o aparelho não acompanha. A exportação não muda.</p>
     <Row label="Painel de ferramentas"><Seg value={d.side} options={[['esquerda', 'À esquerda'], ['direita', 'À direita']]} onChange={side => setPrefs({ side })} /></Row>
     <footer><button className="btn" onClick={() => setPrefs({ panelW: DEFAULTS.panelW, libW: DEFAULTS.libW, tlH: DEFAULTS.tlH, lib: true, side: 'direita', scale: 1 })}>Restaurar organização</button>{!isTouch && st().project && <button className="btn" onClick={() => st().set({ sheet: 'keys' })}><Keyboard />Atalhos do teclado</button>}</footer></Modal>
 }

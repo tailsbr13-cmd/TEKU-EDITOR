@@ -18,6 +18,9 @@ class RemoteMixer {
 /** Reprodução da prévia. O relógio é o do áudio, para o som nunca falhar. */
 export class Player {
   playing = false; time = 0; level = 0
+  /** o aparelho não acompanha a prévia na resolução normal; vale até fechar o aplicativo */
+  slow = false; onSlow?: () => void
+  private pace = 0; private lastTick = 0; private late = 0
   onTime?: (t: number) => void; onState?: (playing: boolean) => void; onError?: (m: string) => void
   private comp?: Compositor; private prov = new PreviewProvider(() => this.invalidate())
   private ctx?: AudioContext; private master?: GainNode; private mixer = new RemoteMixer(); private started = false; private waiting = 0; private ready = 0; private drawn = 0; private timer = 0
@@ -58,7 +61,7 @@ export class Player {
     if (this.time >= d - 0.05) this.time = 0
     if (!this.ctx) { this.ctx = new AudioContext({ sampleRate: SR, latencyHint: 'interactive' }); this.master = this.ctx.createGain(); this.master.connect(this.ctx.destination) }
     if (this.ctx.state !== 'running') await Promise.race([this.ctx.resume(), new Promise(r => setTimeout(r, 1000))])
-    this.playing = true; this.onState?.(true)
+    this.playing = true; this.lastTick = 0; this.pace = 16; this.late = 0; this.onState?.(true)
     this.startAudio(); this.loop()
   }
   private startAudio() {
@@ -85,7 +88,7 @@ export class Player {
     const at = this.c0 + from / SR - this.t0
     // o relógio só parte quando o primeiro som está pronto; se o aparelho atrasar, ele espera em vez de cortar
     if (!this.started) { this.started = true; this.c0 = c.currentTime + 0.1 + Math.min(0.4, Math.max(0, took - 0.1)) }
-    else if (at < c.currentTime) this.c0 += c.currentTime - at + 0.25
+    else if (at < c.currentTime) { this.c0 += c.currentTime - at + 0.25; this.late += 500 }
     const s = c.createBufferSource(); s.buffer = b; s.connect(this.master!); s.onended = () => this.sources.delete(s)
     const when = this.c0 + from / SR - this.t0
     s.start(when); this.sources.add(s); this.ready = from + CHUNK
@@ -101,6 +104,10 @@ export class Player {
     while (this.levels.length > 1 && this.levels[1].at <= now) this.levels.shift()
     this.level = this.levels[0]?.v ?? 0
     if (this.time >= projectDur(p)) { this.time = projectDur(p); this.pause(); this.onTime?.(this.time); return }
+    // menos de ~14 quadros por segundo, ou som atrasado, por mais de 1 s: reduz a resolução da prévia
+    const tick = performance.now(), gap = this.lastTick ? Math.min(1000, tick - this.lastTick) : 16; this.lastTick = tick
+    this.pace += (gap - this.pace) * 0.15; this.late = this.pace > 72 ? this.late + gap : 0
+    if (!this.slow && this.late > 1000) { this.slow = true; this.onSlow?.() }
     // som primeiro: com pouca reserva, a imagem abre mão de quadros para o processador dar conta do áudio
     const ahead = this.started ? this.c0 + this.ready / SR - this.t0 - now : 0, t = performance.now()
     if (ahead > 0.4 || t - this.drawn > (ahead > 0.15 ? 180 : 400)) { this.draw(); this.drawn = t }

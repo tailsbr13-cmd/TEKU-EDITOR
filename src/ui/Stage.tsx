@@ -20,13 +20,15 @@ const CAP: Record<Quality, number> = { auto: 1280, alta: 1920, media: 854, baixa
 export function Stage() {
   const p = useStore(s => s.project)!, sel = useStore(s => s.sel), tool = useStore(s => s.tool), quality = usePrefs(s => s.quality), playing = useStore(s => s.playing)
   const wrap = useRef<HTMLDivElement>(null), cv = useRef<HTMLCanvasElement>(null), hud = useRef<HTMLDivElement>(null), guide = useRef<HTMLDivElement>(null)
+  const [slow, setSlow] = useState(player.slow)
+  useEffect(() => { player.onSlow = () => setSlow(true); return () => { player.onSlow = undefined } }, [])
   const [s, setS] = useState({ w: 320, h: 180 })
   useLayoutEffect(() => {
     const f = () => { const r = wrap.current!.getBoundingClientRect(), k = Math.min(r.width / p.w, r.height / p.h); setS({ w: Math.max(2, Math.floor(p.w * k)), h: Math.max(2, Math.floor(p.h * k)) }) }
     f(); const o = new ResizeObserver(f); o.observe(wrap.current!); return () => o.disconnect()
   }, [p.w, p.h])
   useEffect(() => { player.attach(cv.current!) }, [])
-  useEffect(() => { const k = Math.min(1, CAP[quality] / Math.max(p.w, p.h), Math.max(1, devicePixelRatio) * Math.max(s.w / p.w, s.h / p.h) * (quality === 'alta' ? 4 : 1.1)); player.resize(Math.max(2, Math.round(p.w * k)), Math.max(2, Math.round(p.h * k))) }, [s, p.w, p.h, quality])
+  useEffect(() => { const k = Math.min(1, (quality === 'auto' && slow ? 640 : CAP[quality]) / Math.max(p.w, p.h), Math.max(1, devicePixelRatio) * Math.max(s.w / p.w, s.h / p.h) * (quality === 'alta' ? 4 : 1.1)); player.resize(Math.max(2, Math.round(p.w * k)), Math.max(2, Math.round(p.h * k))) }, [s, p.w, p.h, quality, slow])
 
   const multi = useStore(x => x.multi), c = T.getClip(p, sel), edit = !multi.length && c && T.isVisual(c) && !(c.type === 'effect' && !c.effect!.region) ? c : null
   const masking = tool === 'mask' && !!edit?.mask && edit.mask.type !== 'none'
