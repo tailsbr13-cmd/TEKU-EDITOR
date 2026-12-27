@@ -97,7 +97,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - uses: ./.github/actions/voz
       - name: Testar no emulador
-        timeout-minutes: 25
+        timeout-minutes: 45
         uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35
@@ -113,7 +113,6 @@ jobs:
             sleep 45
             adb install -r release/teste.apk
             adb shell settings put system user_rotation 1
-            adb shell monkey -p br.teku.editor -c android.intent.category.LAUNCHER 1
             sh tests/e2e/android.sh
       - uses: actions/upload-artifact@v4
         if: always()

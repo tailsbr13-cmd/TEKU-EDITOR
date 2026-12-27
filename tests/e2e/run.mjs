@@ -56,9 +56,12 @@ async function save(name, { format = 'mp4', res = '480p', fps, before } = {}) {
   return take(() => b.click(), name)
 }
 async function take(click, name) {
+  for (const x of readdirSync(O)) if (/^Teste |^Renomeado/.test(x)) rmSync(join(O, x))
   if (target === 'web') { const [dl] = await Promise.all([pg.waitForEvent('download', { timeout: 300000 }), click()]); const f = join(O, name + '.' + dl.suggestedFilename().split('.').pop()); await dl.saveAs(f); await idle(); return f }
-  const t = new Set(readdirSync(O)); await click(); await sleep(200); await idle(300000)
-  const n = readdirSync(O).filter(x => !t.has(x) && !x.endsWith('.parcial'))[0] ?? readdirSync(O).filter(x => !x.endsWith('.png')).sort((a, b) => statSync(join(O, b)).mtimeMs - statSync(join(O, a)).mtimeMs)[0], e = n.split('.').pop(), to = join(O, `${name}.${e}`); if (join(O, n) !== to) renameSync(join(O, n), to); return to
+  const t = new Set(readdirSync(O)); await click()
+  // o arquivo só ganha o nome final quando está completo
+  for (let i = 0; i < 1500 && !readdirSync(O).some(x => !t.has(x) && !x.endsWith('.parcial')); i++) { await sleep(200); const e = await ev(() => __teku.st().job?.error); if (e) throw new Error(e) } await idle()
+  const n = readdirSync(O).filter(x => !t.has(x) && !x.endsWith('.parcial'))[0], e = n.split('.').pop(), to = join(O, `${name}.${e}`); if (join(O, n) !== to) renameSync(join(O, n), to); return to
 }
 let pass = 0; const fails = []
 const ok = (c, m) => { if (!c) throw new Error(m) }
