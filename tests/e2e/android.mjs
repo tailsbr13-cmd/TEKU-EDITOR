@@ -22,9 +22,18 @@ const ok = (c, m) => { if (!c) throw new Error(m) }
 await connect(); await sleep(1500); shot('inicio')
 say('WebView ' + await ev('navigator.userAgent'))
 await test('abrir e criar projeto', async () => { for (let i = 0; i < 40 && !(await ev('!!document.querySelector(".new")')); i++) await sleep(500); ok(await ev('!!document.querySelector(".new")'), await ev('document.body.innerText')); await ev('document.querySelector(".new").click()'); await sleep(500); await ev('document.querySelector(".modal .btn.main").click()'); await sleep(1500); ok(await ev('!!document.querySelector(".tl")'), 'editor') })
-if (!process.argv.includes('--ia')) {
+const fase = process.argv[2] ?? ''
+if (fase === '--voz') {
+  await test('importar fala e vídeo', async () => { for (const n of ['a.mp4', 'fala.mp4']) { const f = await send(n); await ev(`(__teku.actions.importFiles([${f}],"main",1e6),0)`); await sleep(1200); await idle() } ok(await ev('__teku.st().project.clips.length') === 2, 'clipes') })
+  await test('silêncios, cenas e voz no aparelho', async () => {
+  const id = await ev('__teku.st().project.clips.find(c=>c.name=="fala.mp4").id'), v = await ev('__teku.st().project.clips.find(c=>c.name=="a.mp4").id')
+  await ev(`(__teku.actions.enhanceVoice(['${id}'],.7,false),0)`); await sleep(1500); await idle(); ok(await ev(`__teku.st().project.clips.find(c=>c.id=='${id}').voice?.gain>0`), 'voz')
+  await ev(`__teku.actions.select('${id}','silence')`); await sleep(500); const n = await ev('__teku.st().preview?.ranges.length'); ok(n > 0, 'silêncios ' + n); shot('silencios'); const d = await ev('__teku.st().project.clips.length'); await ev('[...document.querySelectorAll(".panel .btn.main")].at(-1).click()'); await sleep(500); ok(await ev('__teku.st().project.clips.length') >= d, 'cortar')
+  await ev(`(__teku.actions.analyzeScenes('${v}').then(r=>{window.__sc=r}),0)`); await sleep(1000); await idle(); ok(await ev('window.__sc'), 'cenas'); return `${n} pausas`
+})
+} else if (fase !== '--ia') {
 await test('importar vídeo', async () => { const f = await send('a.mp4'); await ev(`(__teku.actions.importFiles([${f}],"main"),0)`); await sleep(1200); await idle(); ok(await ev('__teku.st().project.clips.length') === 1, 'clipe'); await sleep(2500) })
-await test('reproduzir', async () => { await ev('__teku.player.seek(0)'); await ev('(__teku.player.play(),0)'); await sleep(3000); const t = await ev('__teku.clock.t'); await ev('__teku.player.pause()'); ok(t > 1, 'relógio ' + t); return `relógio ${t.toFixed(2)} s` })
+await test('reproduzir', async () => { await ev('__teku.player.seek(0)'); await ev('(__teku.player.play(),0)'); for (let i = 0; i < 40 && (await ev('__teku.clock.t')) < .3; i++) await sleep(250); const r = await ev('(async()=>{const a=__teku.clock.t,n=performance.now();await new Promise(r=>setTimeout(r,2000));return (__teku.clock.t-a)/(performance.now()-n)*1000})()'); await ev('__teku.player.pause()'); ok(Math.abs(r - 1) < .15, 'ritmo ' + r); return `ritmo ${r.toFixed(2)}` })
 await test('texto e efeito', async () => { await ev('__teku.player.seek(1);__teku.actions.addEffect("mosaic","Mosaico",true);__teku.actions.addText("Olá, Android!");__teku.player.seek(2)'); await ev('__teku.player.settle()'); await sleep(800); shot('editor'); ok(await ev('__teku.st().project.clips.length') === 3, 'clipes') })
 await test('máscara, curva, exposição e LUT na placa de vídeo do aparelho', async () => {
   const px = `(async()=>{await __teku.player.settle();const c=document.querySelector('#preview'),o=new OffscreenCanvas(32,18),g=o.getContext('2d');g.drawImage(c,0,0,32,18);return [[1,16],[16,3]].map(([x,y])=>[...g.getImageData(x,y,1,1).data].slice(0,3))})()`, a = await ev(px)
@@ -39,17 +48,11 @@ await test('exportar e salvar na galeria', async () => {
   const p = sh('ls -t "/sdcard/Movies/TEKU EDITOR/"').split('\n')[0]; adb('pull', `/sdcard/Movies/TEKU EDITOR/${p}`, `${O}/android.${f}`); const i = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_name,width,height,nb_read_frames:format=duration', '-of', 'json', `${O}/android.${f}`])); ok(+i.streams[0].nb_read_frames === 180 && i.streams.length === 2, JSON.stringify(i)); return `${ids} → ${i.streams.map(s => s.codec_name).join('+')} ${i.streams[0].width}x${i.streams[0].height}, ${JSON.stringify(await ev('window.__r'))}`
 })
 await test('remover ruído', async () => { await ev('__teku.player.seek(1e9)'); const f = await send('fala.mp4'); await ev(`(__teku.actions.importFiles([${f}],"main"),0)`); await sleep(1200); await idle(); await ev('(__teku.actions.denoise([__teku.st().project.clips.find(c=>c.name=="fala.mp4").id],.9),0)'); await sleep(1500); await idle(); ok(await ev('__teku.st().project.clips.find(c=>c.name=="fala.mp4").denoise?.on'), 'ligado') })
-await test('silêncios, cenas e voz no aparelho', async () => {
-  const id = await ev('__teku.st().project.clips.find(c=>c.name=="fala.mp4").id'), v = await ev('__teku.st().project.clips.find(c=>c.name=="a.mp4").id')
-  await ev(`(__teku.actions.enhanceVoice(['${id}'],.7,false),0)`); await sleep(1500); await idle(); ok(await ev(`__teku.st().project.clips.find(c=>c.id=='${id}').voice?.gain>0`), 'voz')
-  await ev(`__teku.actions.select('${id}','silence')`); await sleep(500); const n = await ev('__teku.st().preview?.ranges.length'); ok(n > 0, 'silêncios ' + n); shot('silencios'); const d = await ev('__teku.st().project.clips.length'); await ev('[...document.querySelectorAll(".panel .btn.main")].at(-1).click()'); await sleep(500); ok(await ev('__teku.st().project.clips.length') >= d, 'cortar')
-  await ev(`(__teku.actions.analyzeScenes('${v}').then(r=>{window.__sc=r}),0)`); await sleep(1000); await idle(); ok(await ev('window.__sc'), 'cenas'); return `${n} pausas`
-})
 await test('fechar à força e recuperar', async () => { await sleep(1500); const n = await ev('__teku.st().project.clips.length'); { const w = ws; ws = null; w.close() } sh('am force-stop br.teku.editor'); launch(); await sleep(5000); await connect(); for (let i = 0; i < 40 && !(await ev('!!document.querySelector(".crash")')); i++) await sleep(500); shot('recuperar'); await ev('document.querySelector(".crash .main").click()'); await sleep(2500); ok(await ev('__teku.st().project?.clips.length') === n, 'clipes'); ok(!(await ev('__teku.st().missing.length')), 'mídias'); shot('recuperado') })
 } else {
   await test('importar fala', async () => { const f = await send('fala.mp4'); await ev(`(__teku.actions.importFiles([${f}],"main"),0)`); await sleep(1200); await idle(); ok(await ev('__teku.st().project.clips.length') === 1, 'clipe') })
   await test('legendas automáticas sem internet', async () => { await ev(`(__teku.actions.autoCaptions({clipId:__teku.st().project.clips.find(c=>c.name=='fala.mp4').id,model:'onnx-community/whisper-base_timestamped',language:'portuguese',grouping:'frases',preset:'limpo',replace:true}),0)`); await sleep(1500); await idle(900000); await sleep(800); shot('legendas'); const t = await ev('__teku.st().project.clips.filter(c=>c.caption).map(c=>c.text).join(" | ")'); ok(/v[ií]deo/i.test(t), 'texto: ' + t); return t })
 }
-writeFileSync(`${O}/android${process.argv.includes('--ia') ? '-ia' : ''}.txt`, log.join('\n')); // 75: o próprio emulador caiu, o que não diz nada sobre o aplicativo
+writeFileSync(`${O}/android${fase.slice(1)}.txt`, log.join('\n')); // 75: o próprio emulador caiu, o que não diz nada sobre o aplicativo
 let alive = true; try { execFileSync('adb', ['get-state'], { stdio: 'pipe', timeout: 10000 }) } catch { alive = false }
 process.exit(!bad ? 0 : alive ? 1 : 75)
