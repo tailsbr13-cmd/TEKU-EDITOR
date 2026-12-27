@@ -1,6 +1,6 @@
 name: Compilar TEKU EDITOR
 on:
-  push: { branches: [main], tags: ['v*'] }
+  push: { branches: [main] }
   pull_request:
   workflow_dispatch:
 permissions: { contents: read }

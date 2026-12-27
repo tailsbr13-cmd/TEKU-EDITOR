@@ -1,0 +1,24 @@
+name: Publicar versão
+# Publica exatamente os arquivos da última compilação aprovada em todos os testes.
+on:
+  workflow_dispatch:
+    inputs:
+      versao: { description: 'Número da versão', default: '1.0.0', required: true }
+permissions: { contents: write, actions: read }
+jobs:
+  publicar:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      VERSAO: ${{ inputs.versao }}
+    steps:
+      - run: |
+          set -e
+          read -r RUN SHA < <(gh run list --workflow compilar.yml --branch main --status success --limit 1 --json databaseId,headSha --jq '.[0]|"\(.databaseId) \(.headSha)"')
+          echo "Compilação $RUN ($SHA)"
+          gh run download "$RUN" -n TEKU-EDITOR-Android -D saida
+          gh run download "$RUN" -n TEKU-EDITOR-Windows -D saida
+          ls -la saida; (cd saida && sha256sum *)
+          printf '%s\n' "**Android:** baixe o arquivo \`.apk\` (Android 8 ou mais novo)." "**Windows:** baixe o \`Instalador.exe\` (Windows 10/11, 64 bits)." "" "O instalador ainda não tem certificado digital: no aviso do Windows, escolha **Mais informações › Executar assim mesmo**." "" "Arquivos compilados do commit $SHA." > notas.md
+          gh release create "v$VERSAO" saida/* --title "TEKU EDITOR $VERSAO" --notes-file notas.md --target "$SHA"
