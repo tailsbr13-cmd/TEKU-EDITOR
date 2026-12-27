@@ -7,11 +7,16 @@ extraResources:
   - { from: public/models, to: models }
 win:
   target: [{ target: nsis, arch: [x64] }]
-  icon: build/icon.png
+  icon: build/icon.ico
   extraResources:
     - { from: node_modules/ffmpeg-static/ffmpeg.exe, to: ffmpeg.exe }
     - { from: node_modules/ffmpeg-static/ffmpeg.exe.LICENSE, to: ffmpeg-LICENCA.txt }
 nsis:
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp
+  uninstallerSidebar: build/uninstallerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
   oneClick: false
   perMachine: false
   allowToChangeInstallationDirectory: true

@@ -2,9 +2,8 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { X } from 'lucide-react'
 import { endGesture } from './store'
 
-export function Mark({ size = 28 }: { size?: number }) {
-  return <svg width={size} height={size} viewBox="0 0 48 48" aria-hidden><rect x="4" y="9" width="15" height="10" rx="2.5" fill="#4aa3c7" /><rect x="29" y="9" width="15" height="10" rx="2.5" fill="#e9b44c" /><path d="M17 5h14v13l-7 7-7-7z" fill="#ff6b4a" /><rect x="22" y="22" width="4" height="22" rx="2" fill="#ff6b4a" /></svg>
-}
+/** Logotipo oficial, sem alterações. */
+export const Mark = ({ size = 28 }: { size?: number }) => <img className="mark" src={size > 64 ? '/logo.webp' : '/icon.png'} width={size} height={size} alt="" draggable={false} />
 export function Slider(p: { label: string; value: number; min: number; max: number; step?: number; def?: number; fmt?: (v: number) => string; parse?: (n: number) => number; onChange: (v: number) => void }) {
   const { min, max, value } = p, step = p.step ?? (max - min) / 100, def = p.def ?? 0, pos = (v: number) => ((v - min) / (max - min)) * 100
   const [txt, setTxt] = useState<string | null>(null), f = p.fmt ?? (v => String(Math.round(v * 100)))

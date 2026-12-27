@@ -1,3 +1,5 @@
+<img src="public/logo.webp" width="140" alt="TEKU EDITOR">
+
 # TEKU EDITOR
 
 Editor de vídeo multitrilha para **Windows (.exe)** e **Android (.apk)**, com um único código para as duas versões. Tudo é processado no aparelho: não há assinatura, conta nem envio de arquivos.
@@ -22,6 +24,10 @@ npm run dist:win    # gera o instalador em release/
 npm run android:sync && cd android && ./gradlew assembleRelease
 ```
 
+O estado de cada recurso, a auditoria e as próximas etapas estão em [docs/PLANO.md](docs/PLANO.md).
+
+O logotipo oficial é `brand/logo-oficial.png`. `python3 scripts/icons.py` gera ícones, abertura e imagens do instalador a partir dele, sem alterar o desenho.
+
 ## Organização
 
 | Pasta | Conteúdo |
@@ -32,6 +38,7 @@ npm run android:sync && cd android && ./gradlew assembleRelease
 | `src/media` | Importação, armazenamento, banco de dados e diferenças entre plataformas |
 | `src/ui` | Telas em React |
 | `electron` / `android` | Aplicativo de Windows / Android |
+| `brand` | Logotipo oficial |
 | `tests` | Testes unitários e ponta a ponta |
 
 A prévia e a exportação usam o mesmo compositor e o mesmo mixer. Para criar um filtro, efeito ou transição: acrescente o item em `src/engine/looks.ts` e a implementação em `src/engine/shaders.ts`.

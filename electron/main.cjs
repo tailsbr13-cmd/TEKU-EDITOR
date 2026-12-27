@@ -83,7 +83,7 @@ ipcMain.handle('busy', (_e, on) => { busy = !!on; if (on && !blocker) blocker = 
 
 let win = null
 async function createWindow() {
-  win = new BrowserWindow({ width: 1440, height: 860, minWidth: 820, minHeight: 520, backgroundColor: '#12191c', show: false, autoHideMenuBar: true, icon: path.join(dist, 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: false } })
+  win = new BrowserWindow({ width: 1440, height: 860, minWidth: 820, minHeight: 520, backgroundColor: '#080a16', show: false, autoHideMenuBar: true, title: 'TEKU EDITOR', icon: path.join(dist, 'icon.png'), webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, sandbox: true, spellcheck: false, backgroundThrottling: false } })
   win.removeMenu(); win.once('ready-to-show', () => { win.show(); if (!process.env.TEKU_DATA) win.maximize() })
   win.webContents.setWindowOpenHandler(() => ({ action: 'deny' })); win.webContents.on('will-navigate', (e, u) => { if (!u.startsWith('teku://app/')) e.preventDefault() })
   win.webContents.on('render-process-gone', (_e, d) => { if (d.reason !== 'clean-exit') win?.reload() })

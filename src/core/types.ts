@@ -13,7 +13,14 @@ export interface VolumeKey { t: number; v: number }
 export interface Adjust {
   brightness: number; contrast: number; saturation: number; temp: number; tint: number
   highlights: number; shadows: number; vignette: number; sharpen: number; blur: number; mosaic: number
+  exposure?: number
 }
+export type MaskType = 'none' | 'rect' | 'ellipse' | 'linear' | 'band'
+/** Posição e tamanho em fração da imagem do clipe; x/y contados do centro. */
+export interface Mask { type: MaskType; x: number; y: number; w: number; h: number; rot: number; feather: number; round: number; invert: boolean }
+export type CurvePts = [number, number][]
+export interface Curves { m: CurvePts; r: CurvePts; g: CurvePts; b: CurvePts }
+export interface Marker { id: string; t: number; label: string; color: string }
 export interface Chroma { on: boolean; color: string; similarity: number; smooth: number; spill: number }
 export interface Denoise { on: boolean; amount: number; assetId: string; in: number }
 export interface Word { t0: number; t1: number; w: string }
@@ -47,6 +54,7 @@ export interface Clip {
   adj: Adjust
   filter: { id: string; amount: number }
   chroma: Chroma
+  mask?: Mask; curves?: Curves; lut?: { assetId: string; amount: number }
   animIn: Anim; animOut: Anim; animLoop: Anim
   /** transição de entrada: une este clipe ao anterior da trilha principal */
   trans?: Transition
@@ -70,6 +78,8 @@ export interface Project {
   bg: { mode: 'color' | 'blur'; color: string }
   anchor: boolean; imageDur: number
   tracks: Track[]; clips: Clip[]; assets: Asset[]; fonts: FontAsset[]
+  /** campos acrescentados na 1.1; projetos antigos abrem sem eles */
+  markers?: Marker[]; luts?: { assetId: string; name: string }[]
   created: number; updated: number
 }
 export interface ProjectMeta { id: string; name: string; w: number; h: number; dur: number; updated: number; created: number; thumb?: Blob }

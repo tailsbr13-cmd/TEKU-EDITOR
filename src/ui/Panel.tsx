@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
-  AudioLines, Blend, Captions, ChevronLeft, CirclePlay, Copy, Crop, Diamond, Droplet, Film, FlipHorizontal2, FlipVertical2, Gauge, Layers, Link2, Mic, Move, Music, Palette, Replace, Rewind,
+  AudioLines, Blend, Captions, ChevronLeft, CirclePlay, Copy, Crop, Diamond, Droplet, Film, FlipHorizontal2, FlipVertical2, Gauge, Layers, Link2, Mic, Move, ScanEye, Spline, SwatchBook, Music, Palette, Replace, Rewind,
   SlidersVertical, Snowflake, Sparkles, SplitSquareHorizontal, SunMedium, Trash2, Type, Unlink, Volume2, X, Combine, PaintBucket, ScanLine, WandSparkles, AlignCenterHorizontal, AlignCenterVertical, FileText, TimerReset, LayoutTemplate, RotateCcw,
 } from 'lucide-react'
 import * as T from '../core/timeline'
@@ -11,6 +11,7 @@ import { ANIMS_INOUT, ANIMS_LOOP, BLENDS, EFFECTS, FILTERS, TRANSITIONS } from '
 import { ACCEPT } from '../media/assets'
 import { clock, commit, player, st, useStore } from './store'
 import * as A from './actions'
+import { CurvesEd, LutEd, MaskEd, MyLooks } from './ColorTools'
 import { Chips, Color, Row, Seg, Slider, Toggle } from './widgets'
 import { FONTS, fontLabel } from './fonts'
 
@@ -65,7 +66,7 @@ function toolsFor(c: Clip): Tool[] {
   if (c.type === 'effect') return [{ id: 'effect', name: 'Ajustar', icon: i(Sparkles) }, frame, anim, keys, sp, ...j, dup, del]
   const vid = c.type === 'video'
   return [sp, frame, { id: 'crop', name: 'Recortar', icon: i(Crop), on: Object.values(c.crop).some(Boolean) }, ...(vid ? [{ id: 'speed', name: 'Velocidade', icon: i(Gauge), on: c.speed !== 1 }] : []), ...audio, ...cap,
-    { id: 'filter', name: 'Filtros', icon: i(Palette), on: c.filter.id !== 'none' }, { id: 'color', name: 'Cor e luz', icon: i(SunMedium) }, { id: 'blurs', name: 'Desfoque', icon: i(Droplet), on: c.adj.blur > 0 || c.adj.mosaic > 0 },
+    { id: 'filter', name: 'Filtros', icon: i(Palette), on: c.filter.id !== 'none' }, { id: 'color', name: 'Cor e luz', icon: i(SunMedium) }, { id: 'curves', name: 'Curvas', icon: i(Spline), on: !!c.curves }, { id: 'lut', name: 'LUT', icon: i(SwatchBook), on: !!c.lut }, { id: 'mask', name: 'Máscara', icon: i(ScanEye), on: !!c.mask && c.mask.type !== 'none' }, { id: 'blurs', name: 'Desfoque', icon: i(Droplet), on: c.adj.blur > 0 || c.adj.mosaic > 0 },
     { id: 'chroma', name: 'Chroma key', icon: i(ScanLine), on: c.chroma.on }, { id: 'blend', name: 'Opacidade', icon: i(Blend) }, anim, keys, ...(main && c !== T.mainClips(p)[0] ? [{ id: 'trans', name: 'Transição', icon: i(Blend), on: !!c.trans }] : []),
     ...(vid ? [{ id: 'freeze', name: 'Congelar', icon: i(Snowflake), run: () => void A.freeze() }, rev, ...(snd ? [{ id: 'ext', name: 'Separar som', icon: i(Unlink), run: A.extractAudio }] : [])] : [{ id: 'dur', name: 'Duração', icon: i(TimerReset) }]),
     { id: 'where', name: main ? 'Virar camada' : 'Pôr na principal', icon: i(Layers), run: () => commit(d => { const x = T.getClip(d, c.id)!; if (main) { const t = x.start; const before = T.mainPositions(d); delete x.trans; x.trackId = ''; x.tf.scale *= 0.5; x.start = t; T.placeOnFreeTrack(d, x); T.relayout(d, before, [x.id]) } else { T.moveClip(d, x.id, x.start, d.tracks[0].id); T.pruneTracks(d) } }) },
@@ -82,8 +83,11 @@ function Editor({ c, tool }: { c: Clip; tool: string }) {
     case 'noise': return <Noise c={c} />
     case 'eq': return <Eq c={c} />
     case 'sync': return <Sync c={c} />
-    case 'filter': return <><div className="looks">{FILTERS.map(f => <button key={f.id} aria-pressed={c.filter.id === f.id} className={c.filter.id === f.id ? 'on' : ''} onClick={() => edit(x => { x.filter.id = f.id })}><i style={swatch(f)} /><span>{f.name}</span></button>)}</div>{c.filter.id !== 'none' && <Slider label="Intensidade" value={c.filter.amount} min={0} max={1} def={1} onChange={v => edit(x => { x.filter.amount = v }, 'fa')} />}</>
-    case 'color': return <><AdjS c={c} items={[['brightness', 'Brilho'], ['contrast', 'Contraste'], ['saturation', 'Saturação'], ['temp', 'Temperatura'], ['tint', 'Tonalidade'], ['highlights', 'Luzes'], ['shadows', 'Sombras']]} /><AdjS c={c} pos items={[['vignette', 'Vinheta'], ['sharpen', 'Nitidez']]} /><button className="btn" onClick={() => edit(x => { x.adj = { ...adj0(), blur: x.adj.blur, mosaic: x.adj.mosaic } })}><RotateCcw />Restaurar cores</button></>
+    case 'filter': return <><div className="looks">{FILTERS.map(f => <button key={f.id} aria-pressed={c.filter.id === f.id} className={c.filter.id === f.id ? 'on' : ''} onClick={() => edit(x => { x.filter.id = f.id })}><i style={swatch(f)} /><span>{f.name}</span></button>)}</div>{c.filter.id !== 'none' && <Slider label="Intensidade" value={c.filter.amount} min={0} max={1} def={1} onChange={v => edit(x => { x.filter.amount = v }, 'fa')} />}<MyLooks c={c} /></>
+    case 'curves': return <CurvesEd c={c} />
+    case 'lut': return <LutEd c={c} />
+    case 'mask': return <MaskEd c={c} />
+    case 'color': return <><AdjS c={c} items={[['exposure', 'Exposição'], ['brightness', 'Brilho'], ['contrast', 'Contraste'], ['saturation', 'Saturação'], ['temp', 'Temperatura'], ['tint', 'Matiz'], ['highlights', 'Luzes'], ['shadows', 'Sombras']]} /><AdjS c={c} pos items={[['vignette', 'Vinheta'], ['sharpen', 'Nitidez']]} /><button className="btn" onClick={() => edit(x => { x.adj = { ...adj0(), blur: x.adj.blur, mosaic: x.adj.mosaic } })}><RotateCcw />Restaurar cores</button></>
     case 'blurs': return <><AdjS c={c} pos items={[['blur', 'Desfoque'], ['mosaic', 'Mosaico']]} /><p className="hint">Vale para o clipe inteiro. Para esconder só uma parte da imagem, use Efeito › Mosaico.</p></>
     case 'chroma': return <><Toggle label="Remover cor de fundo" on={c.chroma.on} onChange={v => edit(x => { x.chroma.on = v })} />{c.chroma.on && <><Color label="Cor removida" value={c.chroma.color} onChange={v => edit(x => { x.chroma.color = v }, 'cc')} /><div className="btns"><button className="btn" onClick={() => edit(x => { x.chroma = { ...chroma0(), on: true } })}>Verde</button><button className="btn" onClick={() => edit(x => { x.chroma = { ...chroma0(), on: true, color: '#0047d0' } })}>Azul</button><button className="btn" onClick={() => void pickColor(c)}>Detectar do vídeo</button></div>
       <Slider label="Alcance" value={c.chroma.similarity} def={0.35} min={0.02} max={1} onChange={v => edit(x => { x.chroma.similarity = v }, 'c1')} /><Slider label="Suavidade" value={c.chroma.smooth} def={0.12} min={0} max={1} onChange={v => edit(x => { x.chroma.smooth = v }, 'c2')} /><Slider label="Limpar reflexo" value={c.chroma.spill} def={0.5} min={0} max={1} onChange={v => edit(x => { x.chroma.spill = v }, 'c3')} /></>}</>
@@ -100,7 +104,7 @@ function Editor({ c, tool }: { c: Clip; tool: string }) {
   return null
 }
 const swatch = (f: (typeof FILTERS)[number]) => { const g = f.gain ?? [1, 1, 1], l = f.lift ?? [0, 0, 0], q = (a: number[]) => { let r = a.map((x, i) => x * g[i] + l[i] * 255); const m = (r[0] + r[1] + r[2]) / 3; r = r.map(x => ((m + (x - m) * (f.sat ?? 1)) - 128) * (f.con ?? 1) + 128 + (f.fade ?? 0) * 120); return `rgb(${r.map(x => Math.round(Math.max(0, Math.min(255, x)))).join()})` }; return { background: `linear-gradient(160deg, ${q([250, 196, 130])} 0 34%, ${q([92, 150, 196])} 34% 62%, ${q([46, 88, 58])} 62%)` } }
-const AdjS = ({ c, items, pos }: { c: Clip; items: [keyof Adjust, string][]; pos?: boolean }) => <>{items.map(([k, n]) => <Slider key={k} label={n} value={c.adj[k]} min={pos ? 0 : -1} max={1} onChange={v => edit(x => { x.adj[k] = v }, 'adj' + k)} />)}</>
+const AdjS = ({ c, items, pos }: { c: Clip; items: [keyof Adjust, string][]; pos?: boolean }) => <>{items.map(([k, n]) => <Slider key={k} label={n} value={c.adj[k] ?? 0} min={pos ? 0 : -1} max={1} onChange={v => edit(x => { x.adj[k] = v }, 'adj' + k)} />)}</>
 
 async function pickColor(c: Clip) {
   // usa a cor mais comum nas bordas do quadro, onde o fundo costuma aparecer

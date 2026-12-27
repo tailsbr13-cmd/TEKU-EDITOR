@@ -22,7 +22,7 @@ export const FORMATS: FormatDef[] = [
 ]
 export const RESOLUTIONS = [['480p', 480], ['720p', 720], ['1080p', 1080], ['2K', 1440], ['4K', 2160]] as const
 export const QUALITIES = [['low', 'Leve', 0.05], ['mid', 'Boa', 0.09], ['high', 'Alta', 0.15], ['max', 'Máxima', 0.25]] as const
-export interface ExportSettings { format: string; res: number; fps: number; bitrate: number; captions: boolean; range?: [number, number] }
+export interface ExportSettings { format: string; res: number; fps: number; bitrate: number; captions: boolean; abr?: number; range?: [number, number] }
 
 export function exportSize(p: Project, res: number): [number, number] {
   const k = res / Math.min(p.w, p.h), ev = (x: number) => Math.max(2, Math.round(x * k / 2) * 2)
@@ -74,11 +74,12 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
       if (!p.clips.some(isVisual) ) throw new Error('Não há imagem na linha do tempo. Escolha um formato só de áudio.')
     }
     const sound = !f.video || p.clips.some(c => isTimed(c) && !c.muted && hasAudio(p, c) && !p.tracks.find(t => t.id === c.trackId)?.muted)
+    const abr = (s.abr ?? 192) * 1000
     let as: AudioSampleSource | undefined, codec: AudioCodec | null = null
     if (sound) {
-      for (const c of f.audio) if (await canEncodeAudio(c, { numberOfChannels: 2, sampleRate: SR, bitrate: 192000 }).catch(() => false)) { codec = c; break }
+      for (const c of f.audio) if (await canEncodeAudio(c, { numberOfChannels: 2, sampleRate: SR, bitrate: abr }).catch(() => false)) { codec = c; break }
       if (!codec) throw new Error('Nenhum codificador de áudio compatível foi encontrado.')
-      as = new AudioSampleSource({ codec, ...(codec.startsWith('pcm') ? {} : { bitrate: 192000 }) }); output.addAudioTrack(as)
+      as = new AudioSampleSource({ codec, ...(codec.startsWith('pcm') ? {} : { bitrate: abr }) }); output.addAudioTrack(as)
     }
     output.setMetadataTags({ title: p.name })
     await output.start()

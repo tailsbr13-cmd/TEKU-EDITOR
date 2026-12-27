@@ -7,8 +7,11 @@ import { getVisuals, onVisuals } from '../media/assets'
 import { clock, commit, endGesture, player, st, useStore } from './store'
 import { denoise, select } from './actions'
 import { time } from './widgets'
+import { onTheme } from './prefs'
 
-export const COLORS: Record<Track['kind'], string> = { main: '#4aa3c7', layer: '#e07a9b', text: '#e9b44c', effect: '#9b86e8', audio: '#4fbf8b' }
+export const COLORS: Record<Track['kind'], string> = { main: '#29b6ff', layer: '#5f8bff', text: '#e86bff', effect: '#a36bff', audio: '#2fd6c3' }
+const pal = { row: '', row0: '', ruler: '', tick: '', dot: '', wave: '', head: '' }
+const readPal = () => { const c = getComputedStyle(document.documentElement), v = (n: string) => c.getPropertyValue(n).trim(); Object.assign(pal, { row: v('--row'), row0: v('--row0'), ruler: v('--ruler'), tick: v('--dim'), dot: v('--raise2'), wave: v('--wave'), head: v('--head') }) }
 const RULER = 26, GAP = 4
 const hOf = (k: Track['kind'], small: boolean) => (k === 'main' ? (small ? 50 : 62) : k === 'layer' || k === 'audio' ? (small ? 34 : 42) : small ? 26 : 30)
 interface Drag { id: string; start: number; track: string; snap: number | null; index?: number }
@@ -32,7 +35,7 @@ export function Timeline() {
     if (cv.current) drawCanvas(cv.current, v, t, sy.current, dragRef.current)
     const w = Math.floor(t / (v.size.w / v.pps)); setWin(x => (x === w ? x : w))
   }
-  useEffect(() => { const f = () => paint.current(); clock.subs.add(f); const off = onVisuals(f); return () => { clock.subs.delete(f); off() } }, [])
+  useEffect(() => { const f = () => paint.current(); clock.subs.add(f); const off = onVisuals(f), th = onTheme(() => { readPal(); f() }); readPal(); f(); return () => { clock.subs.delete(f); off(); th() } }, [])
   useLayoutEffect(() => paint.current())
 
   /* ---------- gestos ---------- */
@@ -62,7 +65,7 @@ export function Timeline() {
     const wasPlaying = player.playing
     const grab = c ? (x0 - r.left - cx) / pps + t0 - c.start : 0, dur0 = c?.dur ?? 0
     const press = touch && c && !edge && !locked ? window.setTimeout(() => { if (mode === 'idle') { mode = 'move'; navigator.vibrate?.(15); select(c.id); step() } }, 280) : 0
-    const candidates = (skip: string) => [0, clock.t, ...st().project!.clips.filter(o => o.id !== skip).flatMap(o => [o.start, T.end(o)])]
+    const candidates = (skip: string) => [0, clock.t, ...(st().project!.markers ?? []).map(m => m.t), ...st().project!.clips.filter(o => o.id !== skip).flatMap(o => [o.start, T.end(o)])]
     const near = (t: number, cs: number[]) => { let b: number | null = null; for (const x of cs) if (Math.abs(x - t) * pps < 9 && (b === null || Math.abs(x - t) < Math.abs(b - t))) b = x; return b }
     const step = () => {
       if (mode !== 'move' || !c) return
@@ -115,7 +118,7 @@ export function Timeline() {
       if (mode === 'trim') endGesture()
       if (mode === 'idle' && ev.type === 'pointerup' && !pinch.current) {
         if (c) select(c.id, st().sel === c.id ? st().tool : null)
-        else { const x = ev.clientX - r.left, y = ev.clientY - r.top; if (y < RULER || ev.pointerType === 'mouse') player.seek(clock.t + (x - cx) / pps); if (y >= RULER) select(null) }
+        else { const x = ev.clientX - r.left, y = ev.clientY - r.top; const mk = y < RULER ? st().project!.markers?.find(m => Math.abs((m.t - clock.t) * pps + cx - x) < 9) : undefined; if (y < RULER || ev.pointerType === 'mouse') player.seek(mk ? mk.t : clock.t + (x - cx) / pps); if (y >= RULER) select(null) }
       }
       if (mode === 'scroll' && Math.abs(vx) > 0.25 && !wasPlaying) { let v = vx, tp = performance.now(); const f = () => { const n = performance.now(), dt = n - tp; tp = n; v *= Math.pow(0.995, dt); player.seek(clock.t - v * dt / pps); if (Math.abs(v) > 0.03) inertia.current = requestAnimationFrame(f) }; inertia.current = requestAnimationFrame(f) }
     }
@@ -180,7 +183,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H }
   const g = cv.getContext('2d')!; g.setTransform(d, 0, 0, d, 0, 0); g.clearRect(0, 0, v.size.w, v.size.h)
   const X = (s: number) => v.cx + (s - t) * v.pps, w = v.size.w
-  for (const r of v.rows) { g.fillStyle = r.t.kind === 'main' ? '#1a262b' : '#161f23'; g.fillRect(0, r.y - sy, w, r.h) }
+  for (const r of v.rows) { g.fillStyle = r.t.kind === 'main' ? pal.row0 : pal.row; g.fillRect(0, r.y - sy, w, r.h) }
   const row = new Map(v.rows.map(r => [r.t.id, r]))
   for (const c of v.p.clips) {
     const dr = drag?.id === c.id ? drag : null, r = row.get(dr ? dr.track : c.trackId) ?? (dr ? { ...v.rows.at(-1)!, y: v.rows.at(-1)!.y + v.rows.at(-1)!.h + GAP } : undefined); if (!r) continue
@@ -200,7 +203,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
     if (z?.peaks && !c.muted && (c.type === 'audio' || kind === 'main')) {
       const vh = c.type === 'audio' ? r.h : r.h * 0.34, base = c.type === 'audio' ? y + r.h / 2 : y + r.h
       if (c.type !== 'audio') { g.fillStyle = 'rgba(12,18,20,.55)'; g.fillRect(a, base - vh, b - a, vh) }
-      g.fillStyle = c.type === 'audio' ? '#a5ecc9' : '#bfe6f5'; g.beginPath()
+      g.fillStyle = c.type === 'audio' ? pal.wave : '#c9ecff'; g.beginPath()
       for (let px = Math.floor(a / 2) * 2; px < b; px += 2) {
         const s0 = (px - x) / v.pps, i0 = Math.floor((c.in + s0 * c.speed) * z.pps), i1 = Math.max(i0 + 1, Math.floor((c.in + (s0 + 2 / v.pps) * c.speed) * z.pps)); let m = 0
         for (let i = Math.max(0, i0), st = Math.max(1, Math.floor((i1 - i0) / 8)); i < i1 && i < z.peaks.length; i += st) if (z.peaks[i] > m) m = z.peaks[i]
@@ -212,13 +215,19 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
     if (c.type === 'audio' && (c.fadeIn || c.fadeOut)) { g.fillStyle = 'rgba(12,18,20,.45)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + c.fadeIn * v.pps, y); g.lineTo(x, y + r.h); const e = x + cw; g.moveTo(e, y); g.lineTo(e - c.fadeOut * v.pps, y); g.lineTo(e, y + r.h); g.fill() }
     g.restore()
   }
-  if (drag?.index !== undefined) { const m = T.mainClips(v.p).filter(c => c.id !== drag.id), r = v.rows[0], c = m[drag.index], s = c ? c.start : m.length ? T.end(m.at(-1)!) : 0; g.fillStyle = '#ff6b4a'; g.fillRect(X(s) - 2, r.y - sy - 3, 4, r.h + 6) }
+  if (drag?.index !== undefined) { const m = T.mainClips(v.p).filter(c => c.id !== drag.id), r = v.rows[0], c = m[drag.index], s = c ? c.start : m.length ? T.end(m.at(-1)!) : 0; g.fillStyle = pal.head; g.fillRect(X(s) - 2, r.y - sy - 3, 4, r.h + 6) }
   // régua
-  g.fillStyle = '#131b1f'; g.fillRect(0, 0, w, RULER)
+  g.fillStyle = pal.ruler; g.fillRect(0, 0, w, RULER)
   const steps = [1 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600], s = steps.find(x => x * v.pps >= 74) ?? 1200
   g.font = '500 11px "Archivo Variable", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
   for (let k = Math.max(0, Math.floor((t - v.cx / v.pps) / s)); X(k * s) < w + 40; k++) {
-    const x = X(k * s); g.fillStyle = '#93a8ab'; g.fillText(s < 1 ? (k * s).toFixed(s < 0.1 ? 2 : s === 0.25 ? 2 : 1) : time(k * s), x, RULER / 2)
-    g.fillStyle = '#4a6068'; g.beginPath(); g.arc(x + s * v.pps / 2, RULER / 2, 1.6, 0, 7); g.fill()
+    const x = X(k * s); g.fillStyle = pal.tick; g.fillText(s < 1 ? (k * s).toFixed(s < 0.1 ? 2 : s === 0.25 ? 2 : 1) : time(k * s), x, RULER / 2)
+    g.fillStyle = pal.dot; g.beginPath(); g.arc(x + s * v.pps / 2, RULER / 2, 1.6, 0, 7); g.fill()
+  }
+  for (const m of v.p.markers ?? []) {
+    const x = X(m.t); if (x < -200 || x > w + 10) continue
+    g.fillStyle = m.color; g.globalAlpha = .45; g.fillRect(x - .5, RULER, 1, v.size.h); g.globalAlpha = 1
+    g.beginPath(); g.moveTo(x - 5, 3); g.lineTo(x + 5, 3); g.lineTo(x + 5, 14); g.lineTo(x, 20); g.lineTo(x - 5, 14); g.fill()
+    if (m.label) { g.font = '650 11px "Archivo Variable", sans-serif'; g.textAlign = 'left'; const tw = Math.min(140, g.measureText(m.label).width); g.fillStyle = pal.ruler; g.fillRect(x + 7, 3, tw + 6, 18); g.fillStyle = pal.tick; g.fillText(m.label, x + 10, RULER / 2, 140); g.textAlign = 'center' }
   }
 }

@@ -11,7 +11,7 @@ enablePatches(); setAutoFreeze(true)
 
 export interface Job { title: string; step: string; k: number; error?: string; cancel?: () => void; retry?: () => void }
 export interface Toast { id: number; text: string; kind: 'ok' | 'erro'; action?: SaveResult }
-export type Sheet = null | 'media' | 'audio' | 'layer' | 'effect' | 'record' | 'captions' | 'settings' | 'export' | 'keys'
+export type Sheet = null | 'media' | 'audio' | 'layer' | 'effect' | 'record' | 'captions' | 'settings' | 'export' | 'keys' | 'side' | 'prefs' | 'about'
 interface S {
   project: Project | null; past: Project[]; future: Project[]
   sel: string | null; tool: string | null; sheet: Sheet
@@ -54,11 +54,30 @@ function after(p: Project) {
   const s = st()
   if (s.sel && !getClip(p, s.sel)) s.set({ sel: null, tool: null })
   if (player.time > projectDur(p)) player.seek(projectDur(p))
-  p.assets.forEach(a => { if (a.kind !== 'image' || p.clips.some(c => c.assetId === a.id)) ensureVisuals(a) })
+  p.assets.forEach(a => { if (!/^font\/|x-cube/.test(a.mime)) ensureVisuals(a) })
   void loadFonts(p).then(ch => { if (ch) player.invalidate() })
+  if (p.luts?.length) void import('./actions').then(a => a.loadLuts(p)).then(ch => { if (ch) player.invalidate() })
   player.invalidate(); scheduleSave()
 }
 export function undo() { const s = st(), p = s.past.at(-1); if (!p || !s.project) return; lastKey = ''; s.set({ project: p, past: s.past.slice(0, -1), future: [s.project, ...s.future] }); after(p) }
+/** Volta ou avança vários passos de uma vez pelo histórico. */
+export function jump(n: number) { for (let i = 0; i < Math.abs(n); i++) if (n < 0) undo(); else redo() }
+/** Descreve em português o que mudou entre dois estados do projeto. */
+export function describe(a: Project, b: Project): string {
+  const kind = { video: 'vídeo', image: 'imagem', audio: 'áudio', text: 'texto', effect: 'efeito' }, name = (c: Project['clips'][number]) => (c.caption ? 'legenda' : kind[c.type])
+  const add = b.clips.filter(c => !a.clips.some(x => x.id === c.id)), del = a.clips.filter(c => !b.clips.some(x => x.id === c.id))
+  if (add.length && !del.length) return add.length > 1 ? `Adicionar ${add.length} clipes` : a.clips.some(c => c.assetId && c.assetId === add[0].assetId) ? `Dividir ou duplicar ${name(add[0])}` : `Adicionar ${name(add[0])}`
+  if (del.length && !add.length) return del.length > 1 ? `Excluir ${del.length} clipes` : `Excluir ${name(del[0])}`
+  if (add.length) return `Substituir ${add.length} clipes`
+  if (a.markers !== b.markers) return 'Alterar marcadores'
+  if (a.w !== b.w || a.h !== b.h) return `Mudar formato para ${b.w}×${b.h}`
+  if (a.assets.length !== b.assets.length) return 'Alterar biblioteca'
+  const ch = b.clips.filter(c => a.clips.find(x => x.id === c.id) !== c)
+  if (!ch.length) return a.clips.some((c, i) => b.clips[i]?.id !== c.id) ? 'Reordenar clipes' : a.tracks !== b.tracks ? 'Alterar trilhas' : 'Configurar projeto'
+  const c = ch[0], o = a.clips.find(x => x.id === c.id)! as unknown as Record<string, unknown>, n = c as unknown as Record<string, unknown>
+  const L: [string, string][] = [['text', 'Editar texto'], ['speed', 'Velocidade'], ['trans', 'Transição'], ['mask', 'Máscara'], ['curves', 'Curvas'], ['lut', 'LUT'], ['filter', 'Filtro'], ['adj', 'Cor e luz'], ['chroma', 'Chroma key'], ['crop', 'Recorte'], ['denoise', 'Remover ruído'], ['eq', 'Equalizador'], ['volume', 'Volume'], ['volKeys', 'Volume'], ['muted', 'Silenciar'], ['fadeIn', 'Fade'], ['fadeOut', 'Fade'], ['keys', 'Keyframes'], ['animIn', 'Animação'], ['animOut', 'Animação'], ['animLoop', 'Animação'], ['style', 'Estilo do texto'], ['effect', 'Ajustar efeito'], ['blend', 'Mesclagem'], ['tf', 'Posição e tamanho'], ['in', 'Aparar'], ['dur', 'Duração'], ['trackId', 'Mover de trilha'], ['start', 'Mover']]
+  return `${L.find(([k]) => o[k] !== n[k])?.[1] ?? 'Editar'}: ${ch.length > 1 ? `${ch.length} clipes` : name(c)}`
+}
 export function redo() { const s = st(), p = s.future[0]; if (!p || !s.project) return; lastKey = ''; s.set({ project: p, past: [...s.past, s.project], future: s.future.slice(1) }); after(p) }
 
 let timer = 0, saving: Promise<void> = Promise.resolve(), thumbAt = 0

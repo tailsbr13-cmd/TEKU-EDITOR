@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest'
 import * as T from '../src/core/timeline'
 import { newClip, newProject, style0, EQ_FREQS } from '../src/core/factory'
 import type { Asset, Project } from '../src/core/types'
+import { curve0, curveAt, curveTable, parseCube } from '../src/engine/color'
 import { decodeText, parseSrt, toSrt } from '../src/core/srt'
 import { buildCues, cleanWords, speechWindows } from '../src/ai/segment'
 import { Equalizer, limit, Resampler, SR, Stretcher, varispeed, type Source, type Stereo } from '../src/engine/dsp'
@@ -67,4 +68,16 @@ describe('áudio', () => {
   it('velocidade com e sem tom, e semitons', async () => { expect(Math.abs(freq(await take(varispeed(sine(300), 2, 0, true))) - 300)).toBeLessThan(8); expect(Math.abs(freq(await take(varispeed(sine(300), 2, 0, false))) - 600)).toBeLessThan(8); expect(Math.abs(freq(await take(varispeed(sine(300), 1, 12, true))) - 600)).toBeLessThan(10) })
   it('equalizador muda só a banda escolhida', async () => { const g = async (f: number, eq: number[]) => { const [a, b] = await sine(f).read(48000); new Equalizer(eq, EQ_FREQS).process([a, b]); return 20 * Math.log10(rms(a.subarray(4800)) / (.5 / Math.SQRT2)) }; expect(await g(60, [12, 0, 0, 0, 0])).toBeGreaterThan(5); expect(Math.abs(await g(3600, [12, 0, 0, 0, 0]))).toBeLessThan(.5); expect(await g(910, [0, 0, -12, 0, 0])).toBeCloseTo(-12, 0); expect(await g(18000, [0, 0, 0, 0, 12])).toBeGreaterThan(9) })
   it('limitador nunca passa de 1', () => { const x = new Float32Array([.5, -.79, 1.5, -4]); limit(x); expect(x[0]).toBe(.5); expect(Math.max(...x.map(Math.abs))).toBeLessThanOrEqual(1) })
+})
+
+describe('cor', () => {
+  it('curva passa pelos pontos, sem ondas', () => { const f = curveAt([[0, 0], [.25, .1], [.75, .9], [1, 1]]); expect(f(.25)).toBeCloseTo(.1); expect(f(.75)).toBeCloseTo(.9); let a = -1; for (let x = 0; x <= 1; x += .01) { expect(f(x)).toBeGreaterThanOrEqual(a - 1e-9); a = f(x) } })
+  it('curva neutra não altera nada', () => { const t = curveTable(curve0()); for (let i = 0; i < 256; i++) expect(t[i * 4]).toBe(i) })
+  it('lê LUT 3D, 1D e domínio', () => {
+    const id = (n: number, m = 1) => { let s = ''; for (let b = 0; b < n; b++) for (let g = 0; g < n; g++) for (let r = 0; r < n; r++) s += [r, g, b].map(x => x / (n - 1) * m).join(' ') + '\n'; return s }
+    const l = parseCube('TITLE "x"\n# nota\nLUT_3D_SIZE 2\n' + id(2)); expect(l.size).toBe(2); expect([...l.data.slice(4, 8)]).toEqual([1, 0, 0, 1])
+    const o = parseCube('LUT_1D_SIZE 2\n1 1 1\n0 0 0'); expect(o.size).toBe(33); expect(o.data[0]).toBe(1); expect(o.data.at(-2)).toBe(0)
+    const d = parseCube('LUT_3D_SIZE 3\nDOMAIN_MIN 0 0 0\nDOMAIN_MAX 2 2 2\n' + id(3)); expect(d.data[2 * 4]).toBeCloseTo(.5)
+    expect(() => parseCube('LUT_3D_SIZE 3\n0 0 0')).toThrow()
+  })
 })

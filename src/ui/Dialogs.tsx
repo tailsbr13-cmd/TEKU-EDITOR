@@ -10,13 +10,16 @@ import { canExport, exportSize, FORMATS, QUALITIES, RESOLUTIONS, suggestBitrate,
 import { importFile } from '../media/assets'
 import { clock, commit, dropToast, player, runJob, st, useStore } from './store'
 import * as A from './actions'
+import { About, Keys, Prefs } from './About'
+import { Side } from './Side'
+import { setPrefs, usePrefs } from './prefs'
 import { Chips, Color, Modal, Row, Seg, Slider, time, Toggle } from './widgets'
 
 const close = () => st().set({ sheet: null })
 export function Sheets() {
   const s = useStore(x => x.sheet)
   return s === 'effect' ? <Modal title="Adicionar efeito" onClose={close}><p className="hint">O efeito age sobre tudo o que está abaixo dele, pelo tempo que durar na linha do tempo.</p><div className="grid">{EFFECTS.map(e => <button key={e.id} onClick={() => A.addEffect(e.id, e.name, !!e.region)}>{e.name}</button>)}</div></Modal>
-    : s === 'record' ? <Record /> : s === 'captions' ? <CaptionDialog /> : s === 'settings' ? <Settings /> : s === 'export' ? <Export /> : s === 'keys' ? <Keyboard /> : null
+    : s === 'record' ? <Record /> : s === 'captions' ? <CaptionDialog /> : s === 'settings' ? <Settings /> : s === 'export' ? <Export /> : s === 'keys' ? <Keys close={close} /> : s === 'prefs' ? <Prefs close={close} /> : s === 'about' ? <About close={close} /> : s === 'side' ? <Modal title="Projeto" onClose={close} wide><Side close={close} /></Modal> : null
 }
 
 function CaptionDialog() {
@@ -79,31 +82,41 @@ function Settings() {
     {p.bg.mode === 'color' && <Color label="Cor do fundo" value={p.bg.color} onChange={c => commit(d => { d.bg.color = c }, 'bg')} />}
     <Slider label="Duração das fotos (s)" value={p.imageDur} def={4} min={0.5} max={15} step={0.5} fmt={v => v.toFixed(1)} onChange={v => commit(d => { d.imageDur = v }, 'im')} />
     <Toggle label="Camadas e sons acompanham o vídeo quando ele muda de lugar" on={p.anchor} onChange={v => commit(d => { d.anchor = v })} />
+    <footer><button className="btn" onClick={() => st().set({ sheet: 'about' })}>Sobre</button><button className="btn" onClick={() => st().set({ sheet: 'prefs' })}>Preferências do aplicativo</button></footer>
   </Modal>
 }
 
+/** Predefinições por destino. `r` é a proporção esperada (largura / altura). */
+export const TARGETS = [
+  { id: 'yt', name: 'YouTube', r: 16 / 9, w: 1920, h: 1080, res: 1080, q: 'high' }, { id: 'yt4', name: 'YouTube 4K', r: 16 / 9, w: 1920, h: 1080, res: 2160, q: 'high' },
+  { id: 'vert', name: 'TikTok, Reels e Shorts', r: 9 / 16, w: 1080, h: 1920, res: 1080, q: 'high' }, { id: 'feed', name: 'Instagram feed', r: 4 / 5, w: 1080, h: 1350, res: 1080, q: 'high' },
+  { id: 'sq', name: 'Quadrado', r: 1, w: 1080, h: 1080, res: 1080, q: 'high' }, { id: 'zap', name: 'WhatsApp', r: 0, w: 0, h: 0, res: 720, q: 'low' },
+] as const
 function Export() {
-  const p = useStore(s => s.project)!, [f, setF] = useState('mp4'), [res, setRes] = useState(1080), [fps, setFps] = useState(p.fps), [q, setQ] = useState('high'), [mb, setMb] = useState<number | null>(null)
+  const p = useStore(s => s.project)!, [f, setF] = useState('mp4'), [res, setRes] = useState(1080), [fps, setFps] = useState(p.fps), [q, setQ] = useState('high'), [mb, setMb] = useState<number | null>(null), [abr, setAbr] = useState(192), [tgt, setTgt] = useState(''), mine = usePrefs(x => x.exports)
   const caps = p.clips.some(c => c.caption), [burn, setBurn] = useState(true), [srt, setSrt] = useState(false), [ok, setOk] = useState<boolean | null>(null), [bad, setBad] = useState<string[]>([])
-  const fmt = FORMATS.find(x => x.id === f)!, dur = T.projectDur(p), bitrate = mb ? mb * 1e6 : suggestBitrate(p, res, fps, q, f), [w, h] = exportSize(p, res), s: ExportSettings = { format: f, res, fps, bitrate, captions: burn }
+  const fmt = FORMATS.find(x => x.id === f)!, dur = T.projectDur(p), bitrate = mb ? mb * 1e6 : suggestBitrate(p, res, fps, q, f), [w, h] = exportSize(p, res), s: ExportSettings = { format: f, res, fps, bitrate, captions: burn, abr }
+  const T0 = TARGETS.find(x => x.id === tgt), off = T0 && T0.r > 0 && Math.abs(p.w / p.h - T0.r) > 0.02
+  const pick = (id: string) => { const t = TARGETS.find(x => x.id === id); setTgt(id); if (t) { setF(v => bad.includes('mp4') ? v : 'mp4'); setRes(t.res); setQ(t.q); setMb(null); setAbr(t.q === 'low' ? 128 : 192); return } const m = mine.find(x => 'm:' + x.name === id)?.s; if (m) { setF(bad.includes(m.format) ? f : m.format); setRes(m.res); setFps(m.fps); setMb(m.bitrate / 1e6); setAbr(m.abr ?? 192) } }
   useEffect(() => { let live = true; setOk(null); void canExport(p, s).then(v => live && setOk(v)); return () => { live = false } }, [f, res, fps, bitrate])
   useEffect(() => { let live = true; void Promise.all(FORMATS.filter(x => x.video).map(async x => (await canExport(p, { ...s, format: x.id, res: 720, fps: 30, bitrate: 4e6 })) ? '' : x.id)).then(b => { if (!live) return; const x = b.filter(Boolean); setBad(x); setF(v => x.includes(v) ? FORMATS.find(q => q.video && !x.includes(q.id))?.id ?? 'wav' : v) }); return () => { live = false } }, [])
-  const size = dur * ((fmt.video ? bitrate : f === 'wav' ? 1344000 : 0) + 192000) / 8 / 1e6
+  const size = dur * ((fmt.video ? bitrate : f === 'wav' ? 1344000 : 0) + (f === 'wav' ? 192000 : abr * 1000)) / 8 / 1e6
   return <Modal title="Exportar" onClose={close} wide>
+    <Chips items={[...TARGETS.map(t => [t.id, t.name] as const), ...mine.map(m => ['m:' + m.name, m.name] as const)]} value={tgt} onPick={pick} />
+    {off && <p className="warn">O projeto está em {p.w} × {p.h}. <button type="button" className="link" onClick={() => commit(d => { d.w = T0.w; d.h = T0.h })}>Mudar para {T0.w} × {T0.h}</button></p>}
     <Row label="Formato"><select value={f} onChange={e => setF(e.target.value)} aria-label="Formato">{FORMATS.map(x => <option key={x.id} value={x.id} disabled={bad.includes(x.id)}>{x.name}{bad.includes(x.id) ? ' (não disponível neste aparelho)' : ''}</option>)}</select></Row>
     {fmt.video && <><Row label="Resolução"><Seg value={res} options={RESOLUTIONS.map(([n, r]) => [r as number, n] as const)} onChange={setRes} /></Row>
       <Row label="Quadros por segundo"><Seg value={fps} options={[...new Set([24, 25, 30, 50, 60, p.fps])].sort((a, b) => a - b).map(x => [x, String(x)] as const)} onChange={setFps} /></Row>
       <Row label="Qualidade"><Seg value={mb ? '' : q} options={QUALITIES.map(x => [x[0], x[1]] as const)} onChange={v => { setQ(v); setMb(null) }} /></Row>
       <Slider label="Taxa de bits (Mbps)" value={bitrate / 1e6} def={suggestBitrate(p, res, fps, q, f) / 1e6} min={0.5} max={120} step={0.5} fmt={v => v.toFixed(1)} onChange={setMb} /></>}
+    {f !== 'wav' && <Row label="Qualidade do som (kbps)"><Seg value={abr} options={[96, 128, 160, 192].map(x => [x, String(x)] as const)} onChange={setAbr} /></Row>}
     {caps && <>{fmt.video && <Toggle label="Legendas dentro do vídeo" on={burn} onChange={setBurn} />}<Toggle label="Salvar também um arquivo SRT" on={srt} onChange={setSrt} /></>}
     <p className="sum">{fmt.video && <><b>{w} × {h}</b> · </>}{time(dur)} · cerca de {size < 1 ? '1' : Math.round(size)} MB</p>
     {ok === false && <p className="warn">Este aparelho não codifica {fmt.name} em {w} × {h} a {fps} quadros. Escolha uma resolução menor ou outro formato.</p>}
     {dur <= 0 && <p className="warn">Adicione mídia à linha do tempo antes de exportar.</p>}
-    <footer><button className="btn main" disabled={!ok || dur <= 0} onClick={() => { close(); void A.exportVideo(s, srt) }}><Upload />Exportar</button></footer>
+    <footer><button className="btn" onClick={() => { const n = `Minha ${mine.length + 1}: ${fmt.name.split(" ")[0]} ${fmt.video ? `${res}p` : ""}`.trim(); setPrefs({ exports: [...mine, { name: n, s }] }); setTgt("m:" + n) }}>Guardar esta configuração</button>{tgt.startsWith("m:") && <button className="btn" onClick={() => { setPrefs({ exports: mine.filter(m => "m:" + m.name !== tgt) }); setTgt("") }}>Apagar predefinição</button>}<button className="btn main grad" disabled={!ok || dur <= 0} onClick={() => { close(); void A.exportVideo(s, srt) }}><Upload />Exportar</button></footer>
   </Modal>
 }
-const KEYS = [['Espaço', 'Reproduzir ou pausar'], ['S', 'Dividir no marcador'], ['Q / W', 'Aparar início / fim até o marcador'], ['Delete', 'Excluir clipe'], ['Ctrl+Z / Ctrl+Y', 'Desfazer / refazer'], ['Ctrl+D', 'Duplicar'], ['← / →', 'Um quadro (Shift: 1 segundo)'], ['Home / End', 'Início / fim'], ['K', 'Marcar keyframe'], ['F', 'Congelar quadro'], ['M', 'Silenciar clipe'], ['T', 'Novo texto'], ['+ / −', 'Zoom da linha do tempo'], ['Roda do mouse', 'Percorrer o tempo (Ctrl: zoom, Shift: trilhas)'], ['Ctrl+I', 'Importar mídia'], ['Ctrl+E', 'Exportar'], ['Ctrl+S', 'Salvar agora']]
-const Keyboard = () => <Modal title="Atalhos do teclado" onClose={close}><dl className="keys">{KEYS.map(([k, d]) => <div key={k}><dt>{k}</dt><dd>{d}</dd></div>)}</dl></Modal>
 
 export function JobCard() {
   const j = useStore(s => s.job); if (!j) return null

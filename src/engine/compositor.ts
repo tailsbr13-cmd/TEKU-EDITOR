@@ -2,6 +2,7 @@ import type { Clip, Project, Transform } from '../core/types'
 import { end, sourceTime, transformAt, getAsset } from '../core/timeline'
 import { animAt, BLENDS, FILTERS } from './looks'
 import { rasterText } from './text'
+import { curveTable, luts } from './color'
 import * as SH from './shaders'
 
 export interface Frame { source: TexImageSource; w: number; h: number; key: unknown; mip?: boolean }
@@ -23,14 +24,14 @@ export function baseSize(p: Project, c: Clip, W: number, H: number): [number, nu
 export class Compositor {
   gl: WebGL2RenderingContext
   private progs = new Map<string, Prog>(); private fbos = new Map<string, Fbo>(); private texs = new Map<string, Tex>()
-  private tick = 0; private maxTex: number; lost = false
+  private aux = new Map<string, { tex: WebGLTexture; used: number }>(); private tick = 0; private maxTex: number; lost = false
   constructor(public canvas: HTMLCanvasElement | OffscreenCanvas, preserve = false) {
     const gl = canvas.getContext('webgl2', { alpha: false, antialias: false, preserveDrawingBuffer: preserve, powerPreference: 'high-performance' }) as WebGL2RenderingContext | null
     if (!gl) throw new Error('Este aparelho não oferece WebGL 2, necessário para compor o vídeo.')
     this.gl = gl
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true })
-    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.fbos.clear(); this.texs.clear(); this.init() })
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.fbos.clear(); this.texs.clear(); this.aux.clear(); this.init() })
     this.init()
   }
   private init() {
@@ -84,6 +85,21 @@ export class Compositor {
     t.w = f.w; t.h = f.h; t.key = f.key; t.used = this.tick
     return t
   }
+  private curveTex(c: NonNullable<Clip['curves']>) {
+    const key = 'c' + JSON.stringify(c), gl = this.gl; let t = this.aux.get(key)
+    if (!t) { t = { tex: gl.createTexture()!, used: 0 }; this.aux.set(key, t); gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, curveTable(c)); this.params() }
+    t.used = this.tick; return t.tex
+  }
+  private lutTex(id: string) {
+    const l = luts.get(id), gl = this.gl; if (!l) return null
+    let t = this.aux.get(id)
+    if (!t) {
+      t = { tex: gl.createTexture()!, used: 0 }; this.aux.set(id, t); gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_3D, t.tex)
+      gl.texImage3D(gl.TEXTURE_3D, 0, gl.RGBA16F, l.size, l.size, l.size, 0, gl.RGBA, gl.FLOAT, l.data)
+      for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_R, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_3D, k, v)
+    }
+    t.used = this.tick; return t.tex
+  }
   private bind(unit: number, tex: WebGLTexture, loc: WebGLUniformLocation) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit) }
   private target(f: Fbo | null, w: number, h: number) { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, f?.fb ?? null); gl.viewport(0, 0, w, h) }
   private quad(pr: Prog, w: number, h: number, m?: number[]) {
@@ -133,9 +149,17 @@ export class Compositor {
     const F = FILTERS.find(x => x.id === c.filter.id)
     gl.uniform1f(u.uF, !F || F.id === 'none' ? 0 : c.filter.amount)
     if (F) { gl.uniform3fv(u.uLift, F.lift ?? [0, 0, 0]); gl.uniform3fv(u.uGam, F.gamma ?? [1, 1, 1]); gl.uniform3fv(u.uGain, F.gain ?? [1, 1, 1]); gl.uniform3f(u.uFx, F.sat ?? 1, F.con ?? 1, F.fade ?? 0) }
+    gl.uniform1f(u.uExp, a.exposure ?? 0)
+    const cur = c.curves && this.curveTex(c.curves), lut = c.lut && c.lut.amount > 0 ? this.lutTex(c.lut.assetId) : null
+    gl.uniform1i(u.uCurOn, cur ? 1 : 0); gl.uniform1i(u.uCur, 2); if (cur) this.bind(2, cur, u.uCur)
+    gl.uniform1i(u.uLut, 3); gl.uniform1f(u.uLutK, lut ? c.lut!.amount : 0)
+    if (lut) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_3D, lut); gl.uniform1f(u.uLutN, luts.get(c.lut!.assetId)!.size) }
+    const mk = c.mask && c.mask.type !== 'none' ? c.mask : null
+    gl.uniform1i(u.uMk, mk ? ['none', 'rect', 'ellipse', 'linear', 'band'].indexOf(mk.type) : 0)
+    if (mk) { gl.uniform4f(u.uMb, mk.x, mk.y, mk.w, mk.h); gl.uniform4f(u.uMp, mk.rot * Math.PI / 180, mk.feather, mk.round, mk.invert ? 1 : 0); gl.uniform1f(u.uMa, bw / bh) }
     this.quad(g, L.w, L.h)
     let out = L.tex
-    if (main && p.bg.mode === 'blur' && c.fit === 'contain' && !c.chroma.on) {
+    if (main && p.bg.mode === 'blur' && c.fit === 'contain' && !c.chroma.on && !mk) {
       const s = Math.max(W / bw, H / bh)
       if (s > 1.01) { const bg = this.blur(L.tex, L.w, L.h, L.h * 0.06, 'bg'); this.comp(bg, dst, W, H, W / 2, H / 2, bw * s, bh * s, 0, op, 0, c) }
     }
@@ -189,6 +213,7 @@ export class Compositor {
       for (const c of cs) if (c.type === 'effect') this.effect(c, t, acc, W, H); else this.layer(p, c, t, acc, W, H, fp, i === 0)
     })
     this.copy(acc.tex, null, W, H, 1)
+    for (const [id, x] of this.aux) if (this.tick - x.used > 60) { gl.deleteTexture(x.tex); this.aux.delete(id) }
     for (const [id, x] of this.texs) if (this.tick - x.used > 600) { gl.deleteTexture(x.tex); this.texs.delete(id) }
   }
   finish() { this.gl.finish() }
