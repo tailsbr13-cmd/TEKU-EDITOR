@@ -71,7 +71,7 @@ await test('importar vídeos, foto, camada e música', async () => {
   ok(P.clips.map(c => c.type).join() === 'video,video,image', 'tipos'); ok(Math.abs(P.clips[0].dur - 6) < .05 && P.assets[1].w === 720 && P.assets[1].h === 1280, 'metadados'); [a, b] = P.clips
   await sel(null); await seek(0); await files(pad('Áudio'), ['musica.mp3']); ok((await project()).tracks.at(-1).kind === 'audio', 'trilha')
 })
-await test('reproduzir com áudio e relógio correto', async () => { await seek(0); await pg.getByLabel('Reproduzir').click(); await sleep(2500); const t = await ev(() => [__teku.clock.t, __teku.player.level]); await pg.getByLabel('Pausar').click(); ok(t[0] > 1.6 && t[0] < 3.2, `relógio ${t[0]}`); ok(t[1] > .05, `nível ${t[1]}`) })
+await test('reproduzir com áudio e relógio correto', async () => { await seek(0); await pg.getByLabel('Reproduzir').click(); await sleep(1500); const t = await ev(async () => { const a = __teku.clock.t, n = performance.now(); await new Promise(r => setTimeout(r, 2000)); return [(__teku.clock.t - a) / (performance.now() - n) * 1000, __teku.player.level, a] }); await pg.getByLabel('Pausar').click(); ok(t[2] > .1 && Math.abs(t[0] - 1) < .08, `ritmo ${t}`); ok(t[1] > .05, `nível ${t[1]}`) })
 await test('exportar MP4 e conferir quadros, cor e som', async () => {
   const f = await save('a'), i = probe(f), v = i.streams.find(s => s.codec_type === 'video'), s = i.streams.find(s => s.codec_type === 'audio')
   ok(v.codec_name === 'h264' && v.width === 854 && v.height === 480, `${v.codec_name} ${v.width}x${v.height}`); ok(+v.nb_read_frames === 420, `quadros ${v.nb_read_frames}`); ok(s && Math.abs(+s.duration - 14) < .1, 'duração do som')
