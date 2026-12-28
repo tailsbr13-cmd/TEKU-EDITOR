@@ -2,7 +2,7 @@ import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, UrlSource 
 import type { Asset, Project } from '../core/types'
 import { uid } from '../core/factory'
 import { deleteMedia, desktop, desktopUrl, onDesktop, listMedia, mediaUrl, openMedia, saveMedia } from './platform'
-import { all, del, get, put } from './db'
+import { all, del, get, put, templates } from './db'
 
 export async function assetUrl(a: Asset) { return mediaUrl(a.storage, a.path!) }
 export async function openInput(a: Asset): Promise<Input> {
@@ -177,5 +177,6 @@ export async function collectGarbage() {
   const add = (p: Project) => p.assets.forEach(a => { ids.add(a.id); if (a.storage === 'app') used.add(a.path!) })
   ;(await all<Project>('projects')).forEach(add)
   ;(await all<{ project: Project }[]>('history')).flat().forEach(v => add(v.project))
+  ;(await templates()).forEach(t => add(t.project))
   for (const f of await listMedia()) if (!used.has(f)) { await deleteMedia(f); await del('derived', f.split('.')[0]) }
 }

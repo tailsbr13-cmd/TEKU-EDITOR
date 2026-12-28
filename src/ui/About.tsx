@@ -4,7 +4,7 @@ import { desktop, isTouch } from '../media/platform'
 import { st } from './store'
 import { COMMANDS, comboOf, keyOf } from './shortcuts'
 import { DEFAULTS, setPrefs, usePrefs } from './prefs'
-import { Mark, Modal, Row, Seg, Slider } from './widgets'
+import { Mark, Modal, Row, Seg, Slider, Toggle } from './widgets'
 declare const __VERSAO__: string
 
 export const About = ({ close }: { close: () => void }) => <Modal title="Sobre" onClose={close}><div className="about"><Mark size={132} /><h1>TEKU <span>EDITOR</span></h1><p>Versão {__VERSAO__} para {desktop ? 'Windows' : isTouch ? 'Android' : 'navegador'}</p></div>
@@ -22,6 +22,7 @@ export function Prefs({ close }: { close: () => void }) {
     <Slider label="Tamanho da interface (%)" value={d.scale} def={1} min={0.8} max={1.4} step={0.05} onChange={scale => setPrefs({ scale })} />
     <Row label="Qualidade da prévia"><Seg value={d.quality} options={[['auto', 'Automática'], ['alta', 'Alta'], ['media', 'Média'], ['baixa', 'Baixa']]} onChange={quality => setPrefs({ quality })} /></Row><p className="hint">No Automática, o TEKU reduz a prévia sozinho quando o aparelho não acompanha. A exportação não muda.</p>
     <Row label="Painel de ferramentas"><Seg value={d.side} options={[['esquerda', 'À esquerda'], ['direita', 'À direita']]} onChange={side => setPrefs({ side })} /></Row>
+    <Toggle label="Mostrar dicas de uso" on={d.tips} onChange={v => setPrefs({ tips: v, ...(v ? { seen: [] } : {}) })} />
     <footer><button className="btn" onClick={() => setPrefs({ panelW: DEFAULTS.panelW, libW: DEFAULTS.libW, tlH: DEFAULTS.tlH, lib: true, side: 'direita', scale: 1 })}>Restaurar organização</button>{!isTouch && st().project && <button className="btn" onClick={() => st().set({ sheet: 'keys' })}><Keyboard />Atalhos do teclado</button>}</footer></Modal>
 }
 

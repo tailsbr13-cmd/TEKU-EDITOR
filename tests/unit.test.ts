@@ -149,3 +149,23 @@ describe('ritmo', () => {
   it('batida forte, metade e dobro', () => { const p = proj(4), m = music(p); expect(beatsOf(p, m, 4).slice(0, 2)).toEqual([.75, 2.75]); const b = p.assets.at(-1)!.beats!, h = rescale(b, .5); expect([h.bpm, h.times[0], h.times[h.down]]).toEqual([60, .75, .75]); expect(rescale(b, 2).times.slice(0, 3)).toEqual([.25, .5, .75]) })
   it('velocidade na batida mantém duração e trecho', () => { const p = proj(6), m = music(p), c = p.clips[0]; c.dur = 5; expect(velocity(p, c.id, beatsOf(p, m), .8)).toBe(true); expect(c.dur).toBe(5); expect(T.sourceTime(c, 5)).toBeCloseTo(5, 5); expect(T.speedAt(c, 2.25)).toBeGreaterThan(T.speedAt(c, 2.5) * 2) })
 })
+
+import { fillTemplate, templateTexts, toTemplate } from '../src/core/template'
+import { renderSound, renderTrack, SOUNDS, trackBeats, TRACKS } from '../src/engine/synth'
+describe('modelos', () => {
+  const base = () => { const p = proj(2, 3, 2), t = newClip('text', { text: 'Oi', dur: 2 }), cap = newClip('text', { text: 'fala', caption: true, dur: 1 }); p.assets.push({ ...asset('m', 60), kind: 'audio' }); T.addLayer(p, t, 0.5); T.addLayer(p, cap, 1); T.addLayer(p, newClip('audio', { assetId: 'm', dur: 7 }), 0); return p }
+  it('guarda ritmo, textos e música, e solta as mídias', () => {
+    const p = base(), ids = new Set(T.mainClips(p).map(c => c.id)), t = toTemplate(p, 'Meu', ids); expect(t.template!.slots).toBe(3); expect(t.assets.map(a => a.id)).toEqual(['m']); expect(t.clips.some(c => c.caption)).toBe(false); expect(p.clips.some(c => c.slot !== undefined)).toBe(false); expect(templateTexts(t).length).toBe(1)
+    const q = fillTemplate(t, [asset('n1', 30), { ...asset('n2', 0), kind: 'image' }], { [templateTexts(t)[0].id]: 'Olá' }); expect(T.mainClips(q).map(c => [c.assetId, c.type, +c.dur.toFixed(3), +c.start.toFixed(3)])).toEqual([['n1', 'video', 2, 0], ['n2', 'image', 3, 2], ['n1', 'video', 2, 5]])
+    expect(T.mainClips(q)[2].in).toBeCloseTo(2, 5); expect(q.clips.find(c => c.type === 'text')!.text).toBe('Olá'); expect(q.template).toBeUndefined(); expect(q.id).not.toBe(t.id); expect(T.projectDur(q)).toBeCloseTo(7, 5)
+  })
+  it('vídeo curto desacelera e depois encurta, sem passar do fim do arquivo', () => {
+    const p = base(), t = toTemplate(p, 'x', new Set(T.mainClips(p).map(c => c.id))), q = fillTemplate(t, [asset('c', 1.2)]); const cs = T.mainClips(q); expect(cs[0].dur).toBeCloseTo(2, 5); expect(cs[1].dur).toBeCloseTo(2.4, 5); for (const c of cs) expect(c.in + c.dur * c.speed).toBeLessThanOrEqual(1.2001); expect(cs[2].start).toBeCloseTo(4.4, 5); expect(q.clips.find(c => c.type === 'audio')!.start).toBe(0)
+  })
+  it('curva de velocidade acompanha o trecho novo', () => { const p = base(), c = T.mainClips(p)[0]; T.setRamp(p, c.id, SHAPES[0].pts); const d = c.dur, q = fillTemplate(toTemplate(p, 'x', new Set(T.mainClips(p).map(x => x.id))), [asset('n', 40)]), k = T.mainClips(q)[0]; expect(k.dur).toBeCloseTo(d, 6); expect(T.sourceTime(k, d) - k.in).toBeCloseTo(k.dur * k.speed, 5) })
+  it('só troca o que foi escolhido', () => { const p = base(), one = T.mainClips(p)[1]; const t = toTemplate(p, 'x', new Set([one.id]), false); expect(t.template!.slots).toBe(1); expect(t.clips.some(c => c.type === 'audio')).toBe(false); expect(T.mainClips(fillTemplate(t, [asset('z', 9)])).filter(c => c.assetId === 'z').length).toBe(1) })
+})
+describe('sons próprios', () => {
+  it.each(SOUNDS.map(s => [s.id]))('%s é limpo e audível', id => { const [l, r] = renderSound(id); let pk = 0, q = 0, dc = 0; for (let i = 0; i < l.length; i++) { expect(Number.isFinite(l[i])).toBe(true); pk = Math.max(pk, Math.abs(l[i]), Math.abs(r[i])); q += l[i] ** 2; dc += l[i] } expect(pk).toBeCloseTo(.8, 2); expect(Math.sqrt(q / l.length)).toBeGreaterThan(.01); expect(Math.abs(dc / l.length)).toBeLessThan(.03); expect(Math.abs(l.at(-1)!)).toBeLessThan(.05) })
+  it.each(TRACKS.map(t => [t.id, t] as const))('trilha %s tem a batida onde diz', async (id, t) => { const [l, r] = await renderTrack(id), o = new Onsets(); let pk = 0; for (let i = 0; i + 480 <= l.length; i += 480) o.push(l.slice(i, i + 480), r.slice(i, i + 480)); for (const x of l) pk = Math.max(pk, Math.abs(x)); expect(pk).toBeLessThanOrEqual(.83); const b = findBeats(o); expect(b, 'sem batida').toBeTruthy(); const P = 60 / t.bpm, k = b!.bpm / t.bpm; expect([.5, 1, 2].some(x => Math.abs(k - x) < .01), 'achou ' + b!.bpm).toBe(true); const e = b!.times.map(x => { const y = x / (P / 2); return Math.abs(y - Math.round(y)) * P / 2 }); expect(e.sort((a, z) => a - z)[e.length >> 1]).toBeLessThan(.015); expect(trackBeats(t).times.length).toBe(t.bars * 4) }, 30000)
+})

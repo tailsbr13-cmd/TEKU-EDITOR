@@ -67,6 +67,8 @@ export interface Clip {
   animIn: Anim; animOut: Anim; animLoop: Anim
   /** transição de entrada: une este clipe ao anterior da trilha principal */
   trans?: Transition
+  /** em modelos: posição desta mídia na ordem de troca (o clipe fica sem arquivo até alguém usar o modelo) */
+  slot?: number
   text?: string; style?: TextStyle; words?: Word[]; caption?: boolean
   effect?: { id: string; amount: number; speed: number; region: boolean; w: number; h: number; feather: number; round: boolean; /** instantes (relativos ao clipe) em que o efeito dispara */ beats?: number[] }
 }
@@ -82,7 +84,12 @@ export interface Asset {
   /** máscara de recorte de outro arquivo, do segundo `in` ao `out` */
   matteOf?: { id: string; in: number; out: number; kind: 'pessoa' | 'objeto' }
   beats?: Beats
+  /** figurinha desenhada pelo aplicativo; guarda a receita para poder trocar cor e texto */
+  art?: Art
+  /** som criado pelo aplicativo */
+  synth?: string
 }
+export interface Art { id: string; a: string; b: string; edge: boolean; text?: string }
 export interface FontAsset { family: string; assetId: string }
 
 export interface Project {
@@ -91,6 +98,7 @@ export interface Project {
   anchor: boolean; imageDur: number
   tracks: Track[]; clips: Clip[]; assets: Asset[]; fonts: FontAsset[]
   /** campos acrescentados na 1.1; projetos antigos abrem sem eles */
+  template?: { slots: number }
   markers?: Marker[]; luts?: { assetId: string; name: string }[]
   created: number; updated: number
 }

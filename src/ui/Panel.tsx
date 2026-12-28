@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   AudioLines, Blend, Captions, ChevronLeft, CirclePlay, Copy, Crop, Diamond, Droplet, Film, FlipHorizontal2, FlipVertical2, Gauge, Layers, Link2, Mic, MicVocal, Clapperboard, AudioWaveform, Move, ScanEye, Spline, SwatchBook, Music, Palette, Replace, Rewind,
-  SlidersVertical, Snowflake, Sparkles, SplitSquareHorizontal, ScanFace, Drum, SunMedium, Trash2, Type, Unlink, Volume2, X, Combine, PaintBucket, ScanLine, WandSparkles, AlignCenterHorizontal, AlignCenterVertical, FileText, TimerReset, LayoutTemplate, RotateCcw,
+  SlidersVertical, Snowflake, Sparkles, SplitSquareHorizontal, ScanFace, Search, Star, Sticker, AudioLines as Waves, Drum, SunMedium, Trash2, Type, Unlink, Volume2, X, Combine, PaintBucket, ScanLine, WandSparkles, AlignCenterHorizontal, AlignCenterVertical, FileText, TimerReset, LayoutTemplate, RotateCcw,
 } from 'lucide-react'
 import * as T from '../core/timeline'
 import type { Adjust, Clip, Ease } from '../core/types'
@@ -17,6 +17,8 @@ import { CurvesEd, LutEd, MaskEd, MyLooks } from './ColorTools'
 import { Chips, Color, Row, Seg, Slider, Toggle } from './widgets'
 import { FontPicker } from './FontPicker'
 import { Beat, MatteEd, RampEd } from './Rhythm'
+import { ArtEd } from './Create'
+import { setPrefs, usePrefs } from './prefs'
 
 type Tool = { id: string; name: string; icon: ReactNode; run?: () => void; on?: boolean; ai?: boolean }
 const edit = A.edit
@@ -31,29 +33,39 @@ export function useClock(fps = 8) {
 
 export function Panel() {
   const p = useStore(s => s.project)!, sel = useStore(s => s.sel), tool = useStore(s => s.tool), c = T.getClip(p, sel)
-  const multi = useStore(s => s.multi)
+  const multi = useStore(s => s.multi), favs = usePrefs(x => x.favs), [q, setQ] = useState<string | null>(null), [pin, setPin] = useState(false)
+  useEffect(() => { setQ(null); setPin(false) }, [sel, tool])
   if (multi.length > 1) return <Group list={multi} />
   if (!c) return <Pads />
-  const tools = toolsFor(c), cur = tools.find(t => t.id === tool), back = () => st().set({ tool: null })
+  const base = toolsFor(c), found = q ? base.filter(t => plain(`${t.name} ${WORDS[t.id] ?? ''}`).includes(plain(q.trim()))) : base
+  // as favoritas sobem para o começo; as demais ficam na ordem de sempre
+  const tools = q || !favs.length ? found : [...favs.flatMap(id => base.filter(t => t.id === id)), ...base.filter(t => !favs.includes(t.id))]
+  const cur = base.find(t => t.id === tool), back = () => st().set({ tool: null })
   return <aside className="panel" aria-label="Ferramentas do clipe">
     <header>{tool ? <button className="ic" onClick={back} aria-label="Voltar"><ChevronLeft /></button> : <span className={`dot k-${p.tracks.find(t => t.id === c.trackId)!.kind}`} />}
-      <h2>{tool ? cur?.name ?? (tool === 'trans' ? 'Transição' : '') : c.type === 'text' ? c.text : c.name}</h2>
+      {q !== null && !tool ? <input className="tool-q" type="search" autoFocus value={q} placeholder="Procurar ferramenta" aria-label="Procurar ferramenta" onChange={e => setQ(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setQ(null); if (e.key === 'Enter' && found[0]) (found[0].run ?? (() => st().set({ tool: found[0].id })))() }} /> : <h2>{tool ? cur?.name ?? (tool === 'trans' ? 'Transição' : '') : c.type === 'text' ? c.text : c.name}</h2>}
+      {!tool && <><button className={`ic ${q !== null ? 'on' : ''}`} aria-pressed={q !== null} onClick={() => { setPin(false); setQ(q === null ? '' : null) }} aria-label="Procurar ferramenta pelo nome" title="Procurar ferramenta"><Search /></button><button className={`ic ${pin ? 'on' : ''}`} aria-pressed={pin} onClick={() => { setQ(null); setPin(!pin) }} aria-label="Escolher ferramentas favoritas" title="Favoritas"><Star /></button></>}
       <button className="ic" onClick={() => A.select(null)} aria-label="Fechar"><X /></button></header>
-    <div className="panel-b" key={`${c.id}-${tool}`}>{tool ? <Editor c={c} tool={tool} /> : <div className="tools">{tools.map(t =>
-      <button key={t.id} data-tool={t.id} onClick={t.run ?? (() => st().set({ tool: t.id }))} className={t.on ? 'on' : ''}>{t.icon}<span>{t.name}</span>{t.ai && <em>IA</em>}</button>)}</div>}</div>
+    <div className="panel-b" key={`${c.id}-${tool}`}>{tool ? <Editor c={c} tool={tool} /> : <>{pin && <p className="hint">Toque nas ferramentas que você mais usa. Elas ficam no começo da lista em todos os projetos. Toque na estrela para terminar.</p>}<div className={`tools ${pin ? 'pin' : ''}`}>{tools.map(t =>
+      <button key={t.id} data-tool={t.id} aria-pressed={pin ? favs.includes(t.id) : undefined} onClick={pin ? () => setPrefs({ favs: favs.includes(t.id) ? favs.filter(x => x !== t.id) : [...favs, t.id] }) : t.run ?? (() => st().set({ tool: t.id }))} className={t.on ? 'on' : ''}>{t.icon}<span>{t.name}</span>{favs.includes(t.id) ? <Star className="fav" /> : t.ai && !pin && <em>IA</em>}</button>)}</div>{q && !found.length && <p className="hint">Nenhuma ferramenta deste clipe tem esse nome.</p>}</>}</div>
   </aside>
 }
 
+const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+/** Outras palavras que as pessoas usam para procurar cada ferramenta. */
+const WORDS: Record<string, string> = {
+  split: 'cortar corte separar partir', frame: 'mover tamanho girar rotação espelhar zoom centralizar', crop: 'cortar bordas enquadrar', speed: 'câmera lenta acelerar rápido slow curva velocity', matte: 'tirar apagar fundo pessoa tela verde', volume: 'som alto baixo mudo silenciar fade', noise: 'limpar chiado barulho', voice: 'voz fala microfone', silence: 'pausas jumpcut', beat: 'batida música sincronizar', eq: 'grave agudo', cap: 'legenda texto fala transcrever', filter: 'cor preto e branco efeito', color: 'brilho contraste saturação exposição temperatura luz', curves: 'cor rgb', lut: 'cor cinema cube', mask: 'recorte forma círculo', blurs: 'desfocar borrar censura pixel mosaico', chroma: 'fundo verde azul tela', blend: 'transparência mesclar', anim: 'entrada saída movimento', keys: 'quadro-chave movimento animar', trans: 'passagem emenda', scenes: 'dividir detectar', freeze: 'parar pausar foto quadro', rev: 'reverso ao contrário trás', ext: 'áudio extrair som', where: 'pip sobrepor camada', rep: 'trocar mídia', dup: 'copiar', del: 'apagar remover lixeira', dur: 'tempo', art: 'cor texto figurinha contorno', preset: 'estilo pronto', font: 'letra peso', look: 'sombra borda fundo', join: 'unir colar', sync: 'alinhar',
+}
 /** Blocos de adicionar: cada cor é a mesma da trilha que o bloco cria. */
 function Pads() {
-  const sheet = (s: 'effect' | 'record' | 'captions') => () => st().set({ sheet: s })
+  const sheet = (s: 'effect' | 'record' | 'captions' | 'art' | 'sounds') => () => st().set({ sheet: s })
   const pads: [string, string, ReactNode, () => void][] = [
     ['main', 'Mídia', <Film />, () => void A.addMedia('main', ACCEPT.video)], ['audio', 'Áudio', <Music />, () => void A.addMedia('audio', ACCEPT.audio)],
     ['text', 'Texto', <Type />, () => A.addText()], ['layer', 'Camada', <Layers />, () => void A.addMedia('layer', ACCEPT.video)],
     ['effect', 'Efeito', <Sparkles />, sheet('effect')], ['rec', 'Narração', <Mic />, sheet('record')],
   ]
   return <aside className="panel pads-panel" aria-label="Adicionar"><div className="pads">{pads.map(([k, n, i, f]) => <button key={n} className={`pad k-${k}`} onClick={f}>{i}<span>{n}</span></button>)}
-    <button className="pad wide k-text" onClick={sheet('captions')}><Captions /><span>Legendas automáticas</span><em>IA</em></button></div></aside>
+    <button className="pad k-text" onClick={sheet('captions')}><Captions /><span>Legendas automáticas</span><em>IA</em></button><button className="pad k-layer" onClick={sheet('art')}><Sticker /><span>Figurinhas</span></button><button className="pad k-audio last" onClick={sheet('sounds')}><Waves /><span>Sons e trilhas</span></button></div></aside>
 }
 
 function toolsFor(c: Clip): Tool[] {
@@ -69,6 +81,7 @@ function toolsFor(c: Clip): Tool[] {
   if (c.type === 'text') return [{ id: 'text', name: 'Editar texto', icon: i(FileText) }, { id: 'preset', name: 'Modelos', icon: i(LayoutTemplate) }, { id: 'font', name: 'Fonte', icon: i(Type) }, { id: 'look', name: 'Cor e contorno', icon: i(PaintBucket) }, anim, frame, keys, sp, ...j,
     ...(c.caption ? [{ id: 'all', name: 'Estilo em todas', icon: i(WandSparkles), run: A.styleToAll }, { id: 'srt', name: 'Salvar SRT', icon: i(Captions), run: () => void A.exportSrt() }] : []), dup, del]
   if (c.type === 'effect') return [{ id: 'effect', name: 'Ajustar', icon: i(Sparkles) }, frame, anim, keys, sp, ...j, dup, del]
+  if (T.getAsset(p, c.assetId)?.art) return [{ id: 'art', name: 'Cor e texto', icon: i(Sticker) }, frame, anim, keys, { id: 'blend', name: 'Opacidade', icon: i(Blend) }, { id: 'dur', name: 'Duração', icon: i(TimerReset) }, { id: 'mask', name: 'Máscara', icon: i(ScanEye), on: !!c.mask && c.mask.type !== 'none' }, { id: 'blurs', name: 'Desfoque', icon: i(Droplet), on: c.adj.blur > 0 || c.adj.mosaic > 0 }, sp, ...j, dup, del]
   const vid = c.type === 'video'
   return [sp, frame, { id: 'crop', name: 'Recortar', icon: i(Crop), on: Object.values(c.crop).some(Boolean) }, ...(vid ? [{ id: 'speed', name: 'Velocidade', icon: i(Gauge), on: c.speed !== 1 || !!c.ramp }] : []), { id: 'matte', name: 'Remover fundo', icon: i(ScanFace), on: !!c.matte?.on, ai: true }, ...audio, ...cap,
     { id: 'filter', name: 'Filtros', icon: i(Palette), on: c.filter.id !== 'none' }, { id: 'color', name: 'Cor e luz', icon: i(SunMedium) }, { id: 'curves', name: 'Curvas', icon: i(Spline), on: !!c.curves }, { id: 'lut', name: 'LUT', icon: i(SwatchBook), on: !!c.lut }, { id: 'mask', name: 'Máscara', icon: i(ScanEye), on: !!c.mask && c.mask.type !== 'none' }, { id: 'blurs', name: 'Desfoque', icon: i(Droplet), on: c.adj.blur > 0 || c.adj.mosaic > 0 },
@@ -108,6 +121,7 @@ function Editor({ c, tool }: { c: Clip; tool: string }) {
     case 'preset': return <><div className="presets">{PRESETS.map(q => <button key={q.id} onClick={() => edit(x => applyPreset(x, q.id))} style={{ fontFamily: `"${q.style.font}"`, fontWeight: q.style.weight ?? (q.style.bold ? 700 : 400), color: q.style.color, textTransform: q.style.upper ? 'uppercase' : 'none', background: q.style.bg?.on ? q.style.bg.color : undefined, WebkitTextStroke: q.style.stroke?.on ? `3px ${q.style.stroke.color}` : undefined, paintOrder: 'stroke', textShadow: q.style.shadow?.on ? `0 0 8px ${q.style.shadow.color ?? '#000'}` : undefined }}>{q.name}</button>)}</div>{c.caption && <button className="btn main" onClick={A.styleToAll}><WandSparkles />Aplicar a todas as legendas</button>}</>
     case 'font': return <FontPicker c={c} />
     case 'beat': return <Beat c={c} />
+    case 'art': return <ArtEd c={c} />
     case 'matte': return <MatteEd c={c} />
     case 'look': return <Look c={c} />
   }

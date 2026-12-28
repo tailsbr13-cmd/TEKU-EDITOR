@@ -1,6 +1,6 @@
 # TEKU EDITOR: auditoria, mercado e plano
 
-Atualizado em 27/12/2026, versão 1.4.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
+Atualizado em 27/12/2026, versão 1.5.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
 
 ## 1. Auditoria da versão 1.0
 
@@ -67,9 +67,9 @@ Fontes: [Premiere no Android](https://thenextweb.com/news/adobe-premieres-free-m
 
 **Essenciais.** ✅ Corte, trilhas, camadas, chroma key, recorte, opacidade, congelar, inverter, velocidade, keyframes, transições, áudio completo, textos, SRT, legendas, exportação de 480p a 4K, biblioteca de mídia, histórico, salvamento e recuperação, seleção de vários clipes, copiar e colar.
 
-**Profissionais.** ✅ Máscaras (retângulo, oval, metade, faixa), curvas RGB, LUT .cube, exposição, filtros próprios, marcadores, qualidade da prévia, predefinições de exportação, taxa do áudio, atalhos configuráveis. 🟡 H.265 (depende do aparelho, não confirmado). ⬜ Proxy, estabilização, curva de velocidade, multicâmera.
+**Profissionais.** ✅ Máscaras (retângulo, oval, metade, faixa), curvas RGB, LUT .cube, exposição, filtros próprios, marcadores, qualidade da prévia, predefinições de exportação, taxa do áudio, atalhos configuráveis. 🟡 H.265 (depende do aparelho, não confirmado). ✅ Curva de velocidade. ⬜ Proxy, estabilização, multicâmera.
 
-**Inteligência artificial.** ✅ Legendas em português, remoção de ruído, corte de silêncios (detector de fala), detecção de cenas (análise de imagem, sem rede neural) e melhoria de voz (remoção de ruído mais tratamento de áudio). 🟡 Modelo de legendas "Preciso" (não testado). ⬜ Remoção de fundo, reenquadramento, sugestões.
+**Inteligência artificial.** ✅ Legendas em português, remoção de ruído, corte de silêncios (detector de fala), detecção de cenas (análise de imagem, sem rede neural) e melhoria de voz (remoção de ruído mais tratamento de áudio). 🟡 Modelo de legendas "Preciso" (não testado). ✅ Remoção de fundo. ⬜ Reenquadramento, seguir objeto.
 
 **Diferenciais.** ✅ IA local sem créditos, galeria de transições animada com os próprios clipes, projeto `.teku` entre Windows e Android, capítulos do YouTube a partir dos marcadores.
 
@@ -80,10 +80,13 @@ Fontes: [Premiere no Android](https://thenextweb.com/news/adobe-premieres-free-m
 3. ✅ **Edição rápida.** Corte de silêncios com conferência na linha do tempo, detecção de cenas, melhoria de voz, volume igualado (LUFS), seleção de vários clipes, copiar e colar.
    Na 1.3: o **+** entre clipes abre uma galeria animada com 26 transições.
 4. ✅ **Ritmo (1.4).** Batida da música, cortes encaixados, montagem por número de batidas, efeitos que disparam na batida, marcadores, curva de velocidade com 6 formas prontas e velocidade na batida.
-5. 🟡 **Pronto para usar.** ✅ Coleção de 87 fontes com licença livre (1.4). ⬜ Modelos de projeto, figurinhas e formas próprias, efeitos sonoros livres de direitos, mais animações de legenda.
-6. ⬜ **Fácil de instalar.** Página de download direto, chave privada, depois Google Play. Não é recurso de edição, mas é o que mais impede novos usuários.
-7. 🟡 **IA de imagem.** ✅ Remover fundo sem tela verde, para pessoas e objetos (1.4). ⬜ Escolher o objeto com um toque, reenquadramento automático e medição em celulares reais.
-8. ⬜ **Projetos pesados e avançado.** Proxy 4K, cache de prévia, estabilização, multicâmera.
+5. ✅ **Pronto para usar (1.4 e 1.5).** 87 fontes livres; 8 modelos prontos e modelos do usuário, com troca de textos e mídias; 63 figurinhas e formas próprias com cor e texto editáveis; 35 efeitos sonoros e 5 trilhas criados por cálculo.
+6. ✅ **Uso mais simples (1.5).** Busca de ferramentas por nome ou por uso, favoritas no topo, dicas de uma só vez, projeto de exemplo e botões de corte maiores no celular.
+7. ⬜ **Seguir objeto e enquadrar sozinho.** Texto, figurinha ou desfoque que acompanha um objeto; vídeo deitado vira vertical sem perder a pessoa.
+8. ⬜ **Edição leve em 4K.** Cópias leves para editar, originais na exportação. Medido na 1.4: pular em um 4K levou de 1 a 1,5 s sem placa de vídeo.
+9. ⬜ **Movimento profissional.** Curvas livres entre keyframes e desfoque de movimento.
+10. ⬜ **Depois.** Voz a partir de texto, separar voz e música, estabilizar, várias câmeras, escolher com um toque o objeto a recortar.
+11. ⬜ **Instalação segura e Google Play. Por decisão do dono do projeto, fica por último,** com o aplicativo terminado. Inclui chave de assinatura própria (hoje é uma chave de teste pública), página de download e cadastro de desenvolvedor verificado, que o Google passa a exigir de todos os aplicativos em 2027. Trocar a chave obriga a reinstalar: avisar os usuários para exportar os projetos em `.teku` antes.
 
 **Fora do plano por enquanto:** sincronização na nuvem, porque exige servidor, contas e custo mensal. O arquivo `.teku` cobre a troca entre aparelhos.
 
@@ -106,3 +109,10 @@ A máscara é calculada uma vez, firmada entre quadros e guardada junto do proje
 Limites: cenas com vários objetos podem confundir o modo Objeto; fios soltos de cabelo e transparências saem aproximados; clipes longos demoram em celulares sem placa compatível.
 
 **Fontes.** Só arquivos OFL-1.1 e Apache-2.0; a compilação falha se entrar outra licença. As licenças acompanham o aplicativo (Sobre › Licenças). **Arial e Impact são proprietárias** e não podem ser distribuídas: no lugar entram Arimo (mesmas medidas da Arial) e Anton ou League Gothic (peso e uso parecidos com a Impact). Quem tem a licença pode carregar o arquivo em Usar minha fonte.
+
+## Decisões técnicas da 1.5
+
+- **Nada de terceiros em figurinhas, sons e trilhas.** Os desenhos são receitas em SVG (`src/engine/art.ts`) e os sons são sintetizados na hora (`src/engine/synth.ts`). Não há licença a pagar nem risco de reivindicação por gravação alheia, e o aplicativo quase não cresce. As trilhas já vêm com as batidas marcadas.
+- **Modelo é um projeto com espaços.** `src/core/template.ts` guarda cortes, velocidade, efeitos, textos e sons, e solta as mídias. Vídeo curto demais desacelera até a metade para não sair do ritmo; se ainda faltar, o clipe encurta.
+- **As prévias dos modelos são vídeos reais** gerados pelo próprio motor: `node scripts/demos.mjs` depois de mudar `src/ui/ready.ts`.
+- **Nada foi retirado.** As ferramentas continuam na mesma ordem para quem não escolher favoritas.

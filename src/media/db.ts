@@ -33,4 +33,9 @@ export async function pushVersion(p: Project, force = false) {
   await put('history', p.id, [{ at: Date.now(), project: p }, ...h].slice(0, 8))
 }
 export const versions = async (id: string) => (await get<Version[]>('history', id)) ?? []
+/* modelos do usuário: ficam juntos em uma única entrada */
+export interface SavedTemplate { id: string; name: string; at: number; thumb?: Blob; project: Project }
+export const templates = async () => (await get<SavedTemplate[]>('kv', 'modelos')) ?? []
+export async function saveTemplate(project: Project, thumb?: Blob) { await put('kv', 'modelos', [{ id: project.id, name: project.name, at: Date.now(), thumb, project }, ...await templates()]) }
+export async function removeTemplate(id: string) { await put('kv', 'modelos', (await templates()).filter(t => t.id !== id)) }
 export async function removeProject(id: string) { for (const s of ['projects', 'meta', 'history']) await del(s, id) }

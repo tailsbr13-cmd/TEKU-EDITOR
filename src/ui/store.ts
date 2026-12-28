@@ -12,7 +12,7 @@ enablePatches(); setAutoFreeze(true)
 
 export interface Job { title: string; step: string; k: number; error?: string; cancel?: () => void; retry?: () => void }
 export interface Toast { id: number; text: string; kind: 'ok' | 'erro'; action?: SaveResult }
-export type Sheet = null | 'media' | 'audio' | 'layer' | 'effect' | 'record' | 'captions' | 'settings' | 'export' | 'keys' | 'side' | 'prefs' | 'about'
+export type Sheet = null | 'media' | 'audio' | 'layer' | 'effect' | 'record' | 'captions' | 'settings' | 'export' | 'keys' | 'side' | 'prefs' | 'about' | 'art' | 'sounds' | 'template'
 interface S {
   project: Project | null; past: Project[]; future: Project[]
   /** `sel` é o clipe principal; `multi` traz o grupo quando há mais de um */
@@ -86,6 +86,7 @@ export function describe(a: Project, b: Project): string {
   const ch = b.clips.filter(c => a.clips.find(x => x.id === c.id) !== c)
   if (!ch.length) return a.clips.some((c, i) => b.clips[i]?.id !== c.id) ? 'Reordenar clipes' : a.tracks !== b.tracks ? 'Alterar trilhas' : 'Configurar projeto'
   const c = ch[0], o = a.clips.find(x => x.id === c.id)! as unknown as Record<string, unknown>, n = c as unknown as Record<string, unknown>
+  const oa = a.assets.find(x => x.id === (o as unknown as { assetId?: string }).assetId), na = b.assets.find(x => x.id === c.assetId); if (na?.art && oa?.art && na !== oa) return 'Editar figurinha'
   const L: [string, string][] = [['text', 'Editar texto'], ['ramp', 'Curva de velocidade'], ['speed', 'Velocidade'], ['trans', 'Transição'], ['mask', 'Máscara'], ['curves', 'Curvas'], ['lut', 'LUT'], ['filter', 'Filtro'], ['adj', 'Cor e luz'], ['chroma', 'Chroma key'], ['matte', 'Remover fundo'], ['crop', 'Recorte'], ['denoise', 'Remover ruído'], ['voice', 'Melhorar voz'], ['eq', 'Equalizador'], ['volume', 'Volume'], ['volKeys', 'Volume'], ['muted', 'Silenciar'], ['fadeIn', 'Fade'], ['fadeOut', 'Fade'], ['keys', 'Keyframes'], ['animIn', 'Animação'], ['animOut', 'Animação'], ['animLoop', 'Animação'], ['style', 'Estilo do texto'], ['effect', 'Ajustar efeito'], ['blend', 'Mesclagem'], ['tf', 'Posição e tamanho'], ['in', 'Aparar'], ['dur', 'Duração'], ['trackId', 'Mover de trilha'], ['start', 'Mover']]
   return `${L.find(([k]) => o[k] !== n[k])?.[1] ?? 'Editar'}: ${ch.length > 1 ? `${ch.length} clipes` : name(c)}`
 }

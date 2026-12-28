@@ -11,6 +11,7 @@ import { Side } from './Side'
 import { comboOf, find, zoom } from './shortcuts'
 import { setPrefs, usePrefs } from './prefs'
 import { Sheets } from './Dialogs'
+import { Tips } from './Create'
 import { Mark, time } from './widgets'
 
 export async function goBack() { const s = st(); if (s.sheet) s.set({ sheet: null }); else if (s.tool) s.set({ tool: null }); else if (s.sel || s.picking) s.set({ sel: null, multi: [], picking: false }); else if (s.job && !s.job.error) toast('Aguarde ou cancele a tarefa atual antes de sair.', 'erro'); else await closeProject() }
@@ -36,7 +37,7 @@ export function Editor() {
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
   }, [])
   const c = T.getClip(p, sel)
-  return <div className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''} ${tool === 'trans' ? 'gallery' : ['font', 'speed', 'beat', 'matte', 'look', 'preset'].includes(tool ?? '') ? 'tall' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
+  return <div className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''} ${tool === 'trans' ? 'gallery' : ['font', 'speed', 'beat', 'matte', 'look', 'preset', 'art'].includes(tool ?? '') ? 'tall' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
     <nav className="rail" aria-label="Projeto">
       <button onClick={() => void goBack()} aria-label="Voltar" title="Voltar"><ChevronLeft /></button><span className="brand"><Mark size={30} /><b>{p.name}</b></span>
       <button onClick={undo} disabled={!past} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><Undo2 /></button><button onClick={redo} disabled={!fut} aria-label="Refazer" title="Refazer (Ctrl+Y)"><Redo2 /></button>
@@ -55,7 +56,7 @@ export function Editor() {
     </div>
     <Timeline />
     {missing.length > 0 && <div className="miss" role="alert"><span>{missing.length === 1 ? 'Um arquivo mudou de lugar:' : `${missing.length} arquivos mudaram de lugar:`} <b>{T.getAsset(p, missing[0])?.name}</b></span><button className="btn main" onClick={() => void A.relink(missing[0])}>Localizar</button><button className="btn" onClick={() => st().set({ missing: [] })}>Ignorar</button></div>}
-    <Sheets />
+    <Tips /><Sheets />
   </div>
 }
 const WIDE = '(min-width:1000px) and (min-height:521px)'

@@ -17,7 +17,7 @@ class Guard extends Component<{ children: ReactNode }, { e: Error | null }> {
 function App() { const open = useStore(s => !!s.project); return <>{open ? <Editor /> : <Home />}<JobCard /><Toasts /></> }
 addEventListener('unhandledrejection', e => { console.error('não tratado', e.reason); if (e.reason?.name === 'QuotaExceededError') toast('O armazenamento do aparelho está cheio.', 'erro') })
 // botão Voltar do Android
-Object.assign(window, { tekuBack: () => { if (st().project) { void goBack(); return true } return false }, __teku: { st, commit, player, clock, actions, flush } })
+Object.assign(window, { tekuBack: () => { if (st().project) { void goBack(); return true } return false }, __teku: { st, commit, player, clock, actions, flush, example: () => import('./ui/Create').then(m => m.openExample()) } })
 // recursos que versões antigas do Android System WebView não têm
 const lacks = [!('VideoEncoder' in window) && 'WebCodecs', !navigator.storage?.getDirectory && 'armazenamento de arquivos', !document.createElement('canvas').getContext('webgl2') && 'WebGL 2'].filter(Boolean)
 createRoot(document.getElementById('root')!).render(lacks.length ? <div className="fail"><h1>Atualização necessária</h1><p>Este aparelho não oferece: {lacks.join(', ')}. No Android, atualize “Android System WebView” e “Google Chrome” na Play Store e abra o TEKU EDITOR de novo.</p></div> : <Guard><App /></Guard>)
