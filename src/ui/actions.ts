@@ -97,15 +97,17 @@ export async function freeze() {
   const img = await runJob('Congelando quadro', () => grabFrame(a, T.sourceTime(c, t))); if (!img) return
   let n: string | null = null; commit(p => { p.assets.push(img); n = T.insertFreeze(p, c.id, t, img.id, 2) }); if (n) select(n)
 }
+/** A curva de velocidade acompanha o vídeo quando ele é invertido. */
+const flip = (r: [number, number][], end: number) => r.map(([s, v]) => [end - s, v] as [number, number]).reverse()
 export async function reverse() {
   const c = selected(); if (!c || !T.isTimed(c)) return
   if (c.reversed) {
-    edit(x => { const r = x.reversed!; x.assetId = r.assetId; x.in = Math.max(0, r.in + r.len - (x.in + x.dur * x.speed)); delete x.reversed; delete x.denoise }); return
+    edit(x => { const r = x.reversed!; x.assetId = r.assetId; x.in = Math.max(0, r.in + r.len - (x.in + x.dur * x.speed)); delete x.reversed; delete x.denoise; delete x.matte; x.ramp = x.ramp && flip(x.ramp, r.in + r.len) }); return
   }
   const a = T.getAsset(P(), c.assetId)!, from = c.in, len = c.dur * c.speed
   const { reverseMedia } = await import('../engine/derive')
   const r = await runJob('Invertendo o clipe', (on, s) => reverseMedia(a, from, Math.min(a.dur, from + len), k => on('Gerando cópia invertida', k), s)); if (!r) return
-  commit(p => { const x = T.getClip(p, c.id); if (!x) return; p.assets.push(r); x.reversed = { assetId: a.id, in: from, len }; x.assetId = r.id; x.in = 0; x.dur = Math.min(x.dur, r.dur / x.speed); delete x.denoise })
+  commit(p => { const x = T.getClip(p, c.id); if (!x) return; p.assets.push(r); x.reversed = { assetId: a.id, in: from, len }; x.assetId = r.id; x.in = 0; x.ramp = x.ramp && flip(x.ramp, from + len); if (!x.ramp) x.dur = Math.min(x.dur, r.dur / x.speed); delete x.denoise; delete x.matte })
   toast('Clipe invertido.')
 }
 export async function replaceMedia(accept: string) {
@@ -114,7 +116,7 @@ export async function replaceMedia(accept: string) {
   commit(p => {
     const x = T.getClip(p, c.id); if (!x) return
     if ((x.type === 'audio') !== (a.kind === 'audio') && !(x.type === 'audio' && a.hasAudio)) { toast('Escolha um arquivo do mesmo tipo.', 'erro'); return }
-    p.assets.push(a); x.assetId = a.id; x.name = a.name; delete x.reversed; delete x.denoise; x.in = 0
+    p.assets.push(a); x.assetId = a.id; x.name = a.name; delete x.reversed; delete x.denoise; delete x.matte; if (x.ramp) { delete x.ramp; x.speed = 1 } x.in = 0
     if (x.type !== 'audio') x.type = a.kind
     if (a.kind !== 'image') x.dur = Math.min(x.dur, a.dur / x.speed)
     T.relayout(p)
@@ -170,6 +172,33 @@ export async function autoSync() {
   const start = v.start + r.lag / v.speed
   commit(d => { const c = T.getClip(d, a.id)!; if (start < 0) { c.in += -start * c.speed; c.dur += start; T.moveClip(d, a.id, 0, c.trackId) } else T.moveClip(d, a.id, start, c.trackId) })
   toast('Áudio sincronizado.')
+}
+
+/* ---------- remover fundo ---------- */
+/** A máscara pronta cobre todo o trecho usado pelo clipe? */
+export const matteCovers = (a: Asset | undefined, c: Clip) => !!a?.matteOf && (c.type === 'image' || (c.in >= a.matteOf.in - 0.12 && c.in + c.dur * c.speed <= a.matteOf.out + 0.12))
+export async function removeBg(id: string, kind: 'auto' | 'pessoa' | 'objeto', best: boolean) {
+  const c = T.getClip(P(), id); if (!c || (c.type !== 'video' && c.type !== 'image')) return
+  const a = T.getAsset(P(), c.assetId)!, { removeBackground } = await import('../ai/matte'); player.pause()
+  // uma folga nas pontas permite aparar um pouco depois sem refazer
+  const from = Math.max(0, c.in - 0.5), to = c.type === 'image' ? 0 : Math.min(a.dur, c.in + c.dur * c.speed + 0.5)
+  const m = await runJob('Removendo o fundo', (on, s) => removeBackground(a, from, to, { kind, best }, on, s)); if (!m) return
+  commit(p => { const x = T.getClip(p, id); if (!x) return; const old = x.matte?.assetId; p.assets.push(m); x.matte = { edge: 0, soft: 0.8, invert: false, bg: 'none', color: '#111111', blur: 0.5, ...x.matte, on: true, assetId: m.id }; if (old && !p.clips.some(q => q.matte?.assetId === old)) p.assets = p.assets.filter(q => q.id !== old) })
+  toast(m.matteOf!.kind === 'pessoa' ? 'Fundo removido: pessoa encontrada.' : 'Fundo removido: objeto principal encontrado.')
+}
+
+/* ---------- ritmo ---------- */
+export async function detectBeats(id: string) {
+  const c = T.getClip(P(), id); if (!c || !T.hasAudio(P(), c)) return toast('Este clipe não tem som.', 'erro')
+  const a = T.getAsset(P(), c.assetId)!, whole = a.dur < 1200, from = whole ? 0 : c.in, len = whole ? a.dur : Math.min(1200, c.dur * c.speed)
+  const { Onsets, findBeats } = await import('../core/rhythm')
+  const b = await runJob('Ouvindo a música', async (on, sig) => {
+    const s = new PcmStream(a, from), o = new Onsets(), n = Math.floor(len * 100)
+    try { for (let i = 0; i < n; i++) { const [l, r] = await s.read(480); o.push(l, r); if (i % 400 === 0) { sig.throwIfAborted(); on('Procurando a batida', i / n); await new Promise(q => setTimeout(q)) } } } finally { s.close() }
+    return { b: findBeats(o, from) }
+  }); if (!b) return
+  if (!b.b) return toast('Não encontrei uma batida clara. Funciona melhor com músicas que têm percussão.', 'erro')
+  commit(p => { T.getAsset(p, a.id)!.beats = b.b! }); toast(`${b.b.times.length} batidas encontradas, ${String(b.b.bpm).replace('.', ',')} por minuto.`)
 }
 
 /* ---------- legendas ---------- */
@@ -237,7 +266,7 @@ export async function packProject(p: Project) {
     const w = sink.writable.getWriter(); let pos = 0
     try {
       const z = new ZipWriter(new WritableStream<Uint8Array>({ write: async d => { await w.write({ type: 'write', data: d as Uint8Array<ArrayBuffer>, position: pos }); pos += d.byteLength } }), { level: 0, signal })
-      const used = new Set(p.clips.flatMap(c => [c.assetId, c.denoise?.assetId, c.reversed?.assetId]).concat(p.fonts.map(f => f.assetId), (p.luts ?? []).map(l => l.assetId), libraryAssets(p).map(a => a.id)))
+      const used = new Set(p.clips.flatMap(c => [c.assetId, c.denoise?.assetId, c.matte?.assetId, c.reversed?.assetId]).concat(p.fonts.map(f => f.assetId), (p.luts ?? []).map(l => l.assetId), libraryAssets(p).map(a => a.id)))
       const assets = p.assets.filter(a => used.has(a.id)), out: Project = { ...p, assets: assets.map(a => ({ ...a, storage: 'app', path: `${a.id}.${(a.path!.split('.').pop() ?? 'bin').toLowerCase()}` })) }
       await z.add('projeto.json', new TextReader(JSON.stringify(out)))
       for (const [i, a] of assets.entries()) await z.add(`media/${out.assets[i].path}`, new BlobReader(await assetBlob(a)), { onprogress: async (n: number, m: number) => on(a.name, (i + n / m) / assets.length) })
@@ -257,13 +286,13 @@ export async function unpackProject(f: File): Promise<Project | undefined> {
       const ids = new Map(p.assets.map(a => [a.id, uid()]))
       for (const [i, a] of p.assets.entries()) {
         const e = files.find(x => x.filename === `media/${a.path}`); const ext = /\.([a-z0-9]{1,5})$/i.exec(a.path ?? '')?.[1] ?? 'bin'
-        a.id = ids.get(a.id)!; a.storage = 'app'; a.path = `${a.id}.${ext}`; if (a.denoiseOf) a.denoiseOf.id = ids.get(a.denoiseOf.id) ?? a.denoiseOf.id
+        a.id = ids.get(a.id)!; a.storage = 'app'; a.path = `${a.id}.${ext}`; if (a.denoiseOf) a.denoiseOf.id = ids.get(a.denoiseOf.id) ?? a.denoiseOf.id; if (a.matteOf) a.matteOf.id = ids.get(a.matteOf.id) ?? a.matteOf.id
         if (!e || e.directory) continue
         const w = await mediaWriter(a.path); made.push(a.path)
         await e.getData!(new WritableStream<Uint8Array>({ write: d => w.write(d) }), { signal, onprogress: async (n: number, m: number) => on(a.name, (i + n / m) / p.assets.length) }); await w.close()
       }
       const m = (x?: string) => (x && ids.get(x)) || x
-      for (const c of p.clips) { c.assetId = m(c.assetId); if (c.denoise) c.denoise.assetId = m(c.denoise.assetId)!; if (c.lut) c.lut.assetId = m(c.lut.assetId)!; if (c.reversed) c.reversed.assetId = m(c.reversed.assetId)! }
+      for (const c of p.clips) { c.assetId = m(c.assetId); if (c.denoise) c.denoise.assetId = m(c.denoise.assetId)!; if (c.matte) c.matte.assetId = m(c.matte.assetId)!; if (c.lut) c.lut.assetId = m(c.lut.assetId)!; if (c.reversed) c.reversed.assetId = m(c.reversed.assetId)! }
       p.fonts.forEach(x => { x.assetId = m(x.assetId)! }); p.luts?.forEach(x => { x.assetId = m(x.assetId)! })
       return p
     } catch (e) { for (const x of made) await deleteMedia(x); throw e }
@@ -275,7 +304,7 @@ export async function addFont() {
   try { await new FontFace(family, await f.arrayBuffer()).load() } catch { return toast('Arquivo de fonte inválido.', 'erro') }
   const id = uid(), path = `${id}.${f.name.split('.').pop()}`; await saveMedia(path, f)
   commit(p => { p.assets.push({ id, kind: 'image', name: f.name, size: f.size, storage: 'app', path, mime: 'font/ttf', dur: 0, w: 0, h: 0, fps: 0, hasAudio: false }); p.fonts.push({ family, assetId: id }) })
-  edit(c => { c.style!.font = family })
+  edit(c => { c.style!.font = family; delete c.style!.weight })
 }
 export { kindOf }
 
@@ -301,7 +330,7 @@ export function placeAsset(id: string, dest: 'main' | 'layer' = 'main', time = a
   const a = T.getAsset(P(), id); if (!a) return; let n = ''
   commit(p => { const c = clipFromAsset(a, p.imageDur); if (a.kind === 'audio') n = T.addLayer(p, c, time); else if (dest === 'layer' && T.mainClips(p).length) { c.tf.scale = 0.5; n = T.addLayer(p, c, time) } else { T.insertMain(p, [c], time); n = c.id } }); select(n)
 }
-export function forgetAsset(id: string) { if (inUse(P(), id)) return toast('Esta mídia está em uso na linha do tempo.', 'erro'); commit(p => { p.assets = p.assets.filter(a => a.id !== id && a.denoiseOf?.id !== id) }) }
+export function forgetAsset(id: string) { if (inUse(P(), id)) return toast('Esta mídia está em uso na linha do tempo.', 'erro'); commit(p => { p.assets = p.assets.filter(a => a.id !== id && a.denoiseOf?.id !== id && a.matteOf?.id !== id) }) }
 
 /* ---------- cor ---------- */
 export async function addLut() {

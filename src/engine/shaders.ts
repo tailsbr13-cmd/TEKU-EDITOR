@@ -23,6 +23,17 @@ float mask(){
   else if(uMk==2){ float l = length(q/h); d = (l-1.)*min(h.x,h.y); }
   else if(uMk==3) d = q.y; else d = abs(q.y)-h.y;
   float m = 1.-smoothstep(-f, f, d); return uMp.w>.5 ? 1.-m : m; }
+uniform bool uMatOn; uniform sampler2D uMat, uBgT; uniform vec2 uMatTx; uniform vec3 uMatP; uniform int uBgM; uniform vec3 uBgC;
+/** Máscara do recorte. Na borda, olha a cor do vídeo em resolução cheia para decidir a que lado cada ponto pertence. */
+float cut(vec2 u){
+  float m = texture(uMat,u).r, a = texture(uMat,u+uMatTx*1.5).r, b = texture(uMat,u-uMatTx*1.5).r, d = texture(uMat,u+uMatTx*vec2(1.5,-1.5)).r, e = texture(uMat,u+uMatTx*vec2(-1.5,1.5)).r;
+  float lo = min(m,min(min(a,b),min(d,e))), hi = max(m,max(max(a,b),max(d,e)));
+  if(hi-lo>.06){
+    vec3 c = texture(t,u).rgb; vec2 g = (floor(u/uMatTx)+.5)*uMatTx; float S=0., W=1e-4;
+    for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 q = g+vec2(x,y)*uMatTx, r = (q-u)/uMatTx; vec3 z = texture(t,q).rgb-c; float w = exp(-dot(z,z)*70.-dot(r,r)*.45); S += w*texture(uMat,q).r; W += w; }
+    m = mix(m, S/W, min(1.,W*4.)*.85);
+  }
+  float w = mix(.06,.5,uMatP.y), k = .5+uMatP.x*.4; m = clamp((m-(k-w))/(2.*w),0.,1.); return uMatP.z>.5 ? 1.-m : m; }
 vec2 cc(vec3 c){ return vec2(-.168736*c.r-.331264*c.g+.5*c.b, .5*c.r-.418688*c.g-.081312*c.b); }
 void main(){
   vec2 u = uv;
@@ -50,9 +61,16 @@ void main(){
     c = mix(c, clamp(f,0.,1.), uF);
   }
   if(uB.w!=0.){ float d = distance(uv,vec2(.5))*1.414; c *= 1.-uB.w*smoothstep(.35,1.05,d); }
+  if(uMatOn){
+    float m = cut(mix(uCrop.xy, 1.-uCrop.zw, uv));
+    if(uBgM==0) a *= m;
+    else { vec4 z = texture(uBgT, mix(uCrop.xy, 1.-uCrop.zw, uv)); vec3 g = uBgM==1 ? z.rgb/max(z.a,.004) : uBgM==2 ? uBgC : vec3(luma(c)); c = mix(clamp(g,0.,1.), c, m); }
+  }
   if(uMk>0) a *= mask();
   o = vec4(clamp(c,0.,1.)*a, a);
 }`
+/** Só o fundo, com a pessoa retirada, para ser desfocado em separado. */
+export const MCUT = HEAD + `uniform sampler2D t, uMat; uniform float uInv; void main(){ float m = texture(uMat,uv).r; m = uInv>.5 ? 1.-m : m; m = 1.-smoothstep(.02,.5,m); o = vec4(texture(t,uv).rgb*m, max(m,.004)); }`
 export const BLUR = HEAD + `uniform sampler2D t; uniform vec2 uD; void main(){ vec4 s = texture(t,uv)*.1964; float w[6]=float[](.1748,.1213,.0655,.0275,.0090,.0024);
  for(int i=0;i<6;i++){ vec2 d=uD*float(i+1); s += (texture(t,uv+d)+texture(t,uv-d))*w[i]; } o = s/.9974; }`
 

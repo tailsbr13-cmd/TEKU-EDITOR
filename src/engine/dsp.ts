@@ -36,8 +36,16 @@ function sincTable(cut: number) {
 /** Reamostrador: consome `step` amostras de entrada por amostra de saída. */
 export class Resampler implements Source {
   private buf = new Fifo(); private pos = TAPS / 2 - 1; private table: Float32Array
-  constructor(private src: Source, private step: number) { this.table = sincTable(Math.min(1, 1 / step)); this.buf.push(silence(TAPS / 2 - 1)) }
+  private made = 0
+  /** `rate` devolve a razão em função da amostra de saída, para velocidade variável */
+  constructor(private src: Source, private step: number, private rate?: (out: number) => number) { this.table = sincTable(Math.min(1, 1 / step)); this.buf.push(silence(TAPS / 2 - 1)) }
   async read(n: number): Promise<Stereo> {
+    if (!this.rate) return this.block(n)
+    const out = silence(n)
+    for (let k = 0; k < n;) { const m = Math.min(64 - this.made % 64, n - k); this.step = this.rate(this.made + m / 2); this.table = sincTable(Math.min(1, Math.round(20 / this.step) / 20 || 0.05)); const b = await this.block(m); out[0].set(b[0], k); out[1].set(b[1], k); k += m; this.made += m }
+    return out
+  }
+  private async block(n: number): Promise<Stereo> {
     const need = Math.ceil(this.pos + n * this.step) + TAPS
     if (this.buf.len < need) this.buf.push(await this.src.read(Math.max(1024, need - this.buf.len)))
     const out = silence(n), { l, r } = this.buf
@@ -59,7 +67,8 @@ export class Stretcher implements Source {
   private static N = 2048; private static H = 1024; private static S = 480
   private buf = new Fifo(); private at = 0; private natural = 0; private first = true
   private tail: Stereo = silence(Stretcher.H); private out = new Fifo(); private win: Float32Array
-  constructor(private src: Source, private tempo: number) {
+  private made = 0
+  constructor(private src: Source, private tempo: number, private rate?: (out: number) => number) {
     this.win = Float32Array.from({ length: Stretcher.N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / Stretcher.N))
   }
   private async frame() {
@@ -89,7 +98,8 @@ export class Stretcher implements Source {
       }
     }
     this.tail = nt; this.first = false; this.out.push(o)
-    this.natural = pos + H; this.at += H * this.tempo
+    if (this.rate) this.tempo = this.rate(this.made + H / 2)
+    this.made += H; this.natural = pos + H; this.at += H * this.tempo
     const cut = Math.min(this.natural, Math.floor(this.at) - S) - 1
     if (cut > 8192) { this.buf.drop(cut); this.natural -= cut; this.at -= cut }
   }
@@ -100,7 +110,12 @@ export class Stretcher implements Source {
   }
 }
 /** Combina velocidade e tom em uma cadeia. */
-export function varispeed(src: Source, speed: number, semitones: number, keepPitch: boolean): Source {
+export function varispeed(src: Source, speed: number, semitones: number, keepPitch: boolean, at?: (out: number) => number): Source {
+  if (at) {
+    const q = Math.pow(2, semitones / 12)
+    if (!keepPitch) { const r = new Resampler(src, speed, at); return Math.abs(q - 1) > 1e-3 ? new Resampler(new Stretcher(r, 1 / q), q) : r }
+    const s = new Stretcher(src, speed / q, i => at(i / q) / q); return Math.abs(q - 1) > 1e-3 ? new Resampler(s, q) : s
+  }
   const p = Math.pow(2, semitones / 12) * (keepPitch ? 1 : speed), tempo = speed / p
   let s = src
   if (Math.abs(tempo - 1) > 1e-3) s = new Stretcher(s, tempo)

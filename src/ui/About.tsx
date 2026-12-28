@@ -8,9 +8,13 @@ import { Mark, Modal, Row, Seg, Slider } from './widgets'
 declare const __VERSAO__: string
 
 export const About = ({ close }: { close: () => void }) => <Modal title="Sobre" onClose={close}><div className="about"><Mark size={132} /><h1>TEKU <span>EDITOR</span></h1><p>Versão {__VERSAO__} para {desktop ? 'Windows' : isTouch ? 'Android' : 'navegador'}</p></div>
-  <p className="hint">Seus vídeos ficam neste aparelho. Remoção de ruído e legendas também rodam aqui; só o modelo “Preciso” das legendas é baixado da internet, uma vez.</p>
-  <p className="hint">Feito com Mediabunny, RNNoise, Whisper, ONNX Runtime, Transformers.js, React, Electron, Capacitor e ícones Lucide. O FFmpeg (GPL-3.0) converte formatos antigos no Windows.</p></Modal>
+  <p className="hint">Seus vídeos ficam neste aparelho. Remoção de ruído e legendas e recorte de fundo também rodam aqui; só o modelo “Preciso” das legendas é baixado da internet, uma vez.</p>
+  <p className="hint">Feito com Mediabunny, RNNoise, Whisper, ONNX Runtime, Transformers.js, React, Electron, Capacitor e ícones Lucide. O recorte de fundo usa MODNet e U²-Net (Apache-2.0). O FFmpeg (GPL-3.0) converte formatos antigos no Windows.</p><Licenses /></Modal>
 
+function Licenses() {
+  const [t, set] = useState('')
+  return t ? <pre className="lic" tabIndex={0}>{t}</pre> : <button className="btn" onClick={() => void fetch('/licencas.txt').then(r => r.text()).then(set)}>Licenças das fontes e dos modelos</button>
+}
 export function Prefs({ close }: { close: () => void }) {
   const d = usePrefs()
   return <Modal title="Preferências do aplicativo" onClose={close} wide>

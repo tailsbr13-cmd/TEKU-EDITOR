@@ -7,3 +7,5 @@ playwright-report/
 tests/e2e/out/
 tests/e2e/media/
 *.log
+public/fonts/
+public/licencas.txt

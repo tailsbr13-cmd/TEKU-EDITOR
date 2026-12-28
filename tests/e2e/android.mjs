@@ -29,8 +29,15 @@ if (fase === '--voz') {
   const id = await ev('__teku.st().project.clips.find(c=>c.name=="fala.mp4").id'), v = await ev('__teku.st().project.clips.find(c=>c.name=="a.mp4").id')
   await ev(`(__teku.actions.enhanceVoice(['${id}'],.7,false),0)`); await sleep(1500); await idle(); ok(await ev(`__teku.st().project.clips.find(c=>c.id=='${id}').voice?.gain>0`), 'voz')
   await ev(`__teku.actions.select('${id}','silence')`); await sleep(500); const n = await ev('__teku.st().preview?.ranges.length'); ok(n > 0, 'silêncios ' + n); shot('silencios'); const d = await ev('__teku.st().project.clips.length'); await ev('[...document.querySelectorAll(".panel .btn.main")].at(-1).click()'); await sleep(500); ok(await ev('__teku.st().project.clips.length') >= d, 'cortar')
+  { const f = await send('batida.mp3'); await ev(`(__teku.player.seek(0),__teku.actions.importFiles([${f}],"audio"),0)`); await sleep(1200); await idle(); await ev('(__teku.actions.detectBeats(__teku.st().project.clips.at(-1).id),0)'); await sleep(800); await idle(); const b = await ev('__teku.st().project.assets.find(a=>a.beats)?.beats.bpm'); ok(Math.abs(b - 124) < 1, 'batida ' + b) }
   await ev(`(__teku.actions.analyzeScenes('${v}').then(r=>{window.__sc=r}),0)`); await sleep(1000); await idle(); ok(await ev('window.__sc'), 'cenas'); return `${n} pausas`
 })
+} else if (fase === '--fundo') {
+  await test('remover fundo no aparelho', async () => {
+    const f = await send('pessoa.png'); await ev(`(__teku.actions.importFiles([${f}],"main",0),0)`); await sleep(1500); await idle(); const id = await ev('__teku.st().project.clips.find(c=>c.name=="pessoa.png").id'), t0 = Date.now()
+    await ev(`(__teku.actions.removeBg('${id}','auto',true),0)`); await sleep(1500); await idle(300000); const r = JSON.parse(await ev(`JSON.stringify([__teku.st().project.clips.find(c=>c.id=='${id}').matte?.on,__teku.st().project.assets.at(-1).matteOf?.kind])`)); ok(r[0] && r[1] === 'pessoa', JSON.stringify(r)); const s = ((Date.now() - t0) / 1000).toFixed(0)
+    const px = await ev(`window.__p=(async()=>{const S=__teku,c=S.st().project.clips.find(c=>c.id=='${id}');S.commit(p=>{const x=p.clips.find(c=>c.id=='${id}');x.matte.bg='color';x.matte.color='#00ff00'});S.player.seek(c.start+.5);await S.player.settle(8000);const g=new OffscreenCanvas(64,36).getContext('2d');g.drawImage(document.querySelector('#preview'),0,0,64,36);return [[5,5],[40,9],[36,26]].map(([x,y])=>[...g.getImageData(x,y,1,1).data].slice(0,3))})()`); shot('fundo'); ok(px[0][1] > 200 && px[0][0] < 60 && px.slice(1).every(v => v[0] > v[1]), JSON.stringify(px)); return `${s} s ${JSON.stringify(px)}`
+  })
 } else if (fase !== '--ia') {
 await test('importar vídeo', async () => { const f = await send('a.mp4'); await ev(`(__teku.actions.importFiles([${f}],"main"),0)`); await sleep(1200); await idle(); ok(await ev('__teku.st().project.clips.length') === 1, 'clipe'); await sleep(2500) })
 await test('reproduzir', async () => {

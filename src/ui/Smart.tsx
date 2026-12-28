@@ -11,7 +11,7 @@ const br = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
 
 export function Silence({ c }: { c: Clip }) {
   const [o, setO] = useState(SILENCE0), [, again] = useState(0), m = cachedSound(c), set = (p: Partial<typeof o>) => setO({ ...o, ...p })
-  const rs = useMemo(() => m ? T.tidyRanges(silentSpans(m, o).map(([a, b]) => [a / c.speed, b / c.speed]), c.dur) : [], [m, o, c]), sum = rs.reduce((n, [a, b]) => n + b - a, 0), all = rs.length === 1 && sum > c.dur - 0.01
+  const rs = useMemo(() => m ? T.tidyRanges(silentSpans(m, o).map(([a, b]) => [T.outAt(c, c.in + a), T.outAt(c, c.in + b)]), c.dur) : [], [m, o, c]), sum = rs.reduce((n, [a, b]) => n + b - a, 0), all = rs.length === 1 && sum > c.dur - 0.01
   useEffect(() => { st().set({ preview: m ? { id: c.id, ranges: rs, cuts: [] } : null }); return () => st().set({ preview: null }) }, [rs, c.id])
   if (!m) return <><p className="hint">Encontra as pausas na fala e corta todas de uma vez. Você confere na linha do tempo antes de cortar.</p><button className="btn main" onClick={() => void A.analyzeSound([c.id]).then(() => again(x => x + 1))}><AudioLines />Procurar silêncios</button></>
   return <><Row label="Manter"><Seg value={o.mode} options={[['fala', 'Só a fala'], ['volume', 'Todo som']]} onChange={mode => set({ mode })} /></Row>
@@ -22,7 +22,7 @@ export function Silence({ c }: { c: Clip }) {
     {rs.length > 0 && !all && <button className="btn" onClick={() => { player.pause(); player.seek(c.start + Math.max(0, rs[0][0] - 1)); void player.play() }}>Ouvir a primeira pausa</button>}</>
 }
 export function Scenes({ c }: { c: Clip }) {
-  const [sens, setSens] = useState(0.5), [, again] = useState(0), m = cachedScenes(c), ts = useMemo(() => m ? sceneCuts(m, sens).map(t => t / c.speed).filter(t => t > T.MIN_DUR && t < c.dur - T.MIN_DUR) : [], [m, sens, c])
+  const [sens, setSens] = useState(0.5), [, again] = useState(0), m = cachedScenes(c), ts = useMemo(() => m ? sceneCuts(m, sens).map(t => T.outAt(c, c.in + t)).filter(t => t > T.MIN_DUR && t < c.dur - T.MIN_DUR) : [], [m, sens, c])
   useEffect(() => { st().set({ preview: m ? { id: c.id, ranges: [], cuts: ts } : null }); return () => st().set({ preview: null }) }, [ts, c.id])
   if (!m) return <><p className="hint">Encontra as trocas de câmera ou de assunto em um vídeo já montado e separa cada cena.</p><button className="btn main" onClick={() => void A.analyzeScenes(c.id).then(() => again(x => x + 1))}><Sparkles />Procurar cenas</button></>
   return <><Slider label="Sensibilidade" value={sens} def={0.5} min={0} max={1} onChange={setSens} /><p className="sum" role="status">{ts.length ? <><b>{ts.length + 1} cenas</b>. Os cortes aparecem na linha do tempo.</> : 'Nenhuma troca de cena encontrada. Aumente a sensibilidade.'}</p>

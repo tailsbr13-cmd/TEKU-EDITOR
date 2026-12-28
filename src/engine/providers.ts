@@ -1,7 +1,8 @@
 import { CanvasSink, type Input, type WrappedCanvas } from 'mediabunny'
 import type { Asset, Clip, Project } from '../core/types'
-import { end, getAsset, sourceTime } from '../core/timeline'
+import { end, getAsset, sourceTime, speedAt } from '../core/timeline'
 import { assetUrl, loadImage, openInput } from '../media/assets'
+import { mattes } from './matte'
 import { baseSize, type Frame, type FrameProvider } from './compositor'
 
 let serial = 0
@@ -39,7 +40,7 @@ class SeekDecoder {
   close() { this.input?.dispose() }
 }
 
-interface Slot { el: HTMLVideoElement; asset: string; key: number; want: number; fallback?: SeekDecoder; used: number }
+interface Slot { el: HTMLVideoElement; asset: string; key: number; want: number; /** segundo do quadro que está de fato na tela */ shown?: number; fallback?: SeekDecoder; used: number }
 /** Quadros da prévia: elementos <video> (decodificação por hardware) sincronizados pelo relógio de áudio. */
 export class PreviewProvider implements FrameProvider {
   private slots = new Map<string, Slot>(); private images = new ImageCache(16); private playing = false
@@ -58,6 +59,7 @@ export class PreviewProvider implements FrameProvider {
       if (!this.playing && slot.want >= 0 && Math.abs(el.currentTime - slot.want) > 0.002) el.currentTime = slot.want
       this.changed()
     }
+    if (el.requestVideoFrameCallback) { const f = (_: number, m: { mediaTime: number }) => { slot.shown = m.mediaTime; if (this.slots.get(c.id) === slot) el.requestVideoFrameCallback(f) }; el.requestVideoFrameCallback(f) }
     void assetUrl(a).then(u => { el.src = u }).catch(() => {})
     this.slots.set(c.id, s); return s
   }
@@ -78,9 +80,9 @@ export class PreviewProvider implements FrameProvider {
       if (s.fallback) { s.fallback.seek(src); continue }
       const el = s.el
       if (playing && on) {
-        const rate = Math.min(16, Math.max(0.0625, c.speed)), drift = el.currentTime - src
+        const rate = Math.min(16, Math.max(0.0625, speedAt(c, t))), drift = el.currentTime - src
         if (el.paused) { if (Math.abs(drift) > 0.06 && !el.seeking) el.currentTime = src; if (el.readyState >= 2) void el.play().catch(() => {}) }
-        else if (Math.abs(drift) > 0.25 * Math.max(1, c.speed) && !el.seeking) el.currentTime = src + 0.05 * c.speed
+        else if (Math.abs(drift) > 0.25 * Math.max(1, rate) && !el.seeking) el.currentTime = src + 0.05 * rate
         // corrige pequenos atrasos sem saltos visíveis
         const adj = Math.abs(drift) > 0.03 ? Math.max(-0.12, Math.min(0.12, -drift * 0.8)) : 0
         const r = Math.min(16, Math.max(0.0625, rate * (1 + adj)))
@@ -96,14 +98,15 @@ export class PreviewProvider implements FrameProvider {
   frame(c: Clip): Frame | null {
     if (c.type === 'image') { const b = this.images.get(c.assetId!); return b ? imgFrame(b, c.assetId!) : null }
     const s = this.slots.get(c.id); if (!s) return null
-    if (s.fallback) { const f = s.fallback.last; return f ? { source: f.canvas, w: f.canvas.width, h: f.canvas.height, key: s.fallback.key } : null }
+    if (s.fallback) { const f = s.fallback.last; return f ? { source: f.canvas, w: f.canvas.width, h: f.canvas.height, key: s.fallback.key, t: f.timestamp } : null }
     if (s.el.readyState < 2) return null
-    return { source: s.el, w: s.el.videoWidth, h: s.el.videoHeight, key: this.playing ? ++serial : s.key }
+    return { source: s.el, w: s.el.videoWidth, h: s.el.videoHeight, key: this.playing ? ++serial : s.key, t: this.playing ? s.shown ?? s.el.currentTime : s.want >= 0 ? s.want : s.el.currentTime }
   }
   /** verdadeiro quando os quadros do instante atual já chegaram */
   settled(p: Project, t: number) {
     return p.clips.every(c => {
       if (t < c.start || t >= end(c)) return true
+      const m = c.matte?.on ? mattes.get(getAsset(p, c.matte.assetId)) : null; if (m && !m.bad && !m.at(sourceTime(c, t))) return false
       if (c.type === 'image') return this.images.get(c.assetId!) !== undefined
       if (c.type !== 'video') return true
       const s = this.slots.get(c.id); if (!s) return false
@@ -141,17 +144,18 @@ export class ExportProvider implements FrameProvider {
       if (!on) { if (t >= end(c) && this.its.has(c.id)) this.close(c.id); return }
       const a = getAsset(p, c.assetId)
       if (!a || (c.type !== 'video' && c.type !== 'image') || p.tracks.find(x => x.id === c.trackId)?.hidden) return
-      if (c.type === 'image') { await this.images.load(a); const b = this.images.get(a.id); if (!b) throw new Error(`Não foi possível ler "${a.name}".`); this.cur.set(c.id, imgFrame(b, a.id)); return }
+      if (c.type === 'image') { await this.images.load(a); const b = this.images.get(a.id); if (!b) throw new Error(`Não foi possível ler "${a.name}".`); this.cur.set(c.id, imgFrame(b, a.id)); if (c.matte?.on) await mattes.get(getAsset(p, c.matte.assetId))?.prepare(0); return }
       let s = this.its.get(c.id)
       if (!s) this.its.set(c.id, (s = await this.open(c, a)))
       if (s.it) {
         const r = await s.it.next()
-        if (!r.done && r.value) this.cur.set(c.id, { source: r.value.canvas, w: r.value.canvas.width, h: r.value.canvas.height, key: r.value.timestamp })
+        if (!r.done && r.value) this.cur.set(c.id, { source: r.value.canvas, w: r.value.canvas.width, h: r.value.canvas.height, key: r.value.timestamp, t: r.value.timestamp })
       } else {
         const el = s.el!, want = Math.min(a.dur - 0.01, sourceTime(c, t)) + 0.0005
         if (Math.abs(el.currentTime - want) > 1e-3) await new Promise<void>(r => { el.onseeked = () => r(); el.currentTime = want })
-        this.cur.set(c.id, { source: el, w: el.videoWidth, h: el.videoHeight, key: ++serial })
+        this.cur.set(c.id, { source: el, w: el.videoWidth, h: el.videoHeight, key: ++serial, t: want })
       }
+      if (c.matte?.on) await mattes.get(getAsset(p, c.matte.assetId))?.prepare(this.cur.get(c.id)?.t ?? sourceTime(c, t))
     }))
   }
   frame(c: Clip) { return this.cur.get(c.id) ?? null }

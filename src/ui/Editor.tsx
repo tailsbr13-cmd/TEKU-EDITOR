@@ -36,7 +36,7 @@ export function Editor() {
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
   }, [])
   const c = T.getClip(p, sel)
-  return <div className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''} ${tool === 'trans' ? 'gallery' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
+  return <div className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''} ${tool === 'trans' ? 'gallery' : ['font', 'speed', 'beat', 'matte', 'look', 'preset'].includes(tool ?? '') ? 'tall' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
     <nav className="rail" aria-label="Projeto">
       <button onClick={() => void goBack()} aria-label="Voltar" title="Voltar"><ChevronLeft /></button><span className="brand"><Mark size={30} /><b>{p.name}</b></span>
       <button onClick={undo} disabled={!past} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><Undo2 /></button><button onClick={redo} disabled={!fut} aria-label="Refazer" title="Refazer (Ctrl+Y)"><Redo2 /></button>

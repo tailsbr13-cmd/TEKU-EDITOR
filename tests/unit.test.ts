@@ -111,3 +111,41 @@ describe('etapa 3', () => {
   it('mede volume percebido', () => { const n = SR * 3, x = Float32Array.from({ length: n }, (_, i) => Math.sin(2 * Math.PI * 997 * i / SR) * Math.pow(10, -23 / 20)), l = new Loudness(); l.add([x, x.slice()]); expect(l.value).toBeCloseTo(-23, 0) })
   it('voz: nivela trechos altos e baixos', () => { const g = (amp: number) => { const v = new VoiceEnhancer(1, 1), x = Float32Array.from({ length: SR }, (_, i) => amp * Math.sin(2 * Math.PI * 800 * i / SR)), s: Stereo = [x, x.slice()]; v.process(s); return Math.max(...s[0].subarray(SR / 2)) }; const d = 20 * Math.log10(g(.6) / g(.08)); expect(d).toBeLessThan(12); expect(d).toBeGreaterThan(2); expect(g(.08)).toBeGreaterThan(.09) })
 })
+
+import { advance, SHAPES, span, type Ramp } from '../src/core/ramp'
+import { beatsOf, findBeats, fitToBeats, Onsets, rescale, velocity } from '../src/core/rhythm'
+describe('velocidade variável', () => {
+  it('ida e volta entre arquivo e linha do tempo', () => {
+    for (const { pts } of SHAPES) { const r = pts.map(([x, v]) => [2 + x * 6, v]) as Ramp, L = span(r, 2, 8); let sum = 0; for (let i = 0; i < 6e4; i++) { const s = 2 + (i + .5) / 1e4; const k = r.findIndex(q => q[0] >= s), a = r[k - 1], b = r[k]; sum += 1e-4 / (a[1] + (b[1] - a[1]) * (s - a[0]) / (b[0] - a[0])) } expect(L).toBeCloseTo(sum, 3); expect(advance(r, 2, L)).toBeCloseTo(8, 6); expect(advance(r, 8, -L)).toBeCloseTo(2, 6); expect(span(r, 2, advance(r, 2, L * .37))).toBeCloseTo(L * .37, 6) }
+  })
+  it('dividir, aparar e juntar não mudam a imagem de cada instante', () => {
+    const p = proj(6), c = p.clips[0]; T.setRamp(p, c.id, SHAPES[0].pts); const D = c.dur, img = (t: number) => { const k = T.mainClips(p).find(x => t >= x.start && t < T.end(x))!; return T.sourceTime(k, t) }, ts = [.1, .8, 1.7, 2.4, D - .1], ref = ts.map(img)
+    T.splitClip(p, c.id, 1.2); T.splitClip(p, T.mainClips(p)[1].id, 2.1); expect(T.mainClips(p).length).toBe(3); ts.map(img).forEach((v, i) => expect(v).toBeCloseTo(ref[i], 5)); T.mainClips(p).forEach(k => expect(T.sourceTime(k, T.end(k))).toBeCloseTo(k.in + k.dur * k.speed, 6))
+    T.joinNext(p, c.id); T.joinNext(p, c.id); expect(T.mainClips(p).length).toBe(1); expect(c.dur).toBeCloseTo(D, 6); T.trimClip(p, c.id, 'l', .8); expect(T.sourceTime(c, 0)).toBeCloseTo(ref[1], 5); T.trimClip(p, c.id, 'r', 999); expect(T.sourceTime(c, T.end(c))).toBeCloseTo(10, 5); T.trimClip(p, c.id, 'l', -99); expect(c.in).toBeCloseTo(0, 5)
+    T.setRamp(p, c.id, null); expect([c.speed, +c.dur.toFixed(4)]).toEqual([1, 10])
+  })
+  it('som acompanha a curva, com e sem o tom original', async () => {
+    const r: Ramp = [[0, .5], [2, 2], [4, 1]], D = span(r, 0, 4), at = (i: number) => { const e = 1e-4, t = i / SR; return (advance(r, 0, t + e) - advance(r, 0, t)) / e }
+    // um clique a cada 0,5 s do arquivo precisa sair no instante previsto pela curva
+    for (const keep of [false, true]) { let k = 0; const src: Source = { async read(n) { const o: Stereo = [new Float32Array(n), new Float32Array(n)]; for (let i = 0; i < n; i++, k++) { const m = k % 24000; o[0][i] = o[1][i] = m < 240 ? Math.sin(m * .4) * (1 - m / 240) : 0 } return o } }, v = varispeed(src, 1, 0, keep, at), n = Math.floor(D * SR), [l] = await v.read(n)
+      for (let s = .5; s < 4; s += .5) { const t = span(r, 0, s), a = Math.floor((t - .06) * SR); let pk = 0, w = 0; for (let i = a; i < a + .12 * SR; i++) if (Math.abs(l[i] ?? 0) > pk) { pk = Math.abs(l[i]); w = i } expect(pk, `${keep} ${s}`).toBeGreaterThan(keep ? .1 : .3); expect(Math.abs(w / SR - t)).toBeLessThan(keep ? .03 : .008) } }
+  })
+})
+describe('ritmo', () => {
+  const song = (bpm: number, off: number, len: number, f: (b: number) => number, noise = .02) => { const o = new Onsets(), n = Math.floor(len * 100), P = 60 / bpm; let sd = 7; for (let h = 0; h < n; h++) { const l = new Float32Array(480); for (let i = 0; i < 480; i++) { const t = (h * 480 + i) / SR - off, b = Math.floor(t / P), x = t - b * P; sd = (sd * 16807) % 2147483647; const w = sd / 2147483647 - .5; l[i] = w * noise + .05 * Math.sin(t * 1400) + (t >= 0 ? f(b) * Math.exp(-x * 26) * Math.sin(2 * Math.PI * 62 * x) + .25 * Math.exp(-(x % (P / 2)) * 90) * w : 0) } o.push(l, l) } return o }
+  it.each([[128, .21], [92.5, .4], [150, .05], [174, .3], [70, .5], [100, 0], [110, .12], [140, .33], [160, .2]])('%d bpm', (bpm, off) => {
+    const b = findBeats(song(bpm, off, 24, k => k % 4 === 0 ? 1 : .55))!; expect(b).toBeTruthy(); const k = b.bpm / bpm; expect([.5, 1, 2].some(x => Math.abs(k - x) < .006), 'achou ' + b.bpm).toBe(true)
+    const P = 60 / bpm * Math.min(1, 1 / k), er = b.times.slice(2, -2).map(t => { const x = (t - off) / P; return (x - Math.round(x)) * P }); expect(Math.max(...er.map(Math.abs))).toBeLessThan(.012)
+    if (Math.abs(k - 1) < .01) expect(Math.abs(Math.round((b.times[b.down] - off) / P) % 4), JSON.stringify(b.bpm)).toBe(0)
+  })
+  it('não inventa batida em silêncio nem em ruído contínuo', () => { const z = new Onsets(), q = new Onsets(); let s = 3; for (let i = 0; i < 1500; i++) { z.push(new Float32Array(480), new Float32Array(480)); const x = Float32Array.from({ length: 480 }, () => { s = (s * 16807) % 2147483647; return (s / 2147483647 - .5) * .3 }); q.push(x, x) } expect(findBeats(z)).toBeNull(); expect(findBeats(q)).toBeNull() })
+  const music = (p: Project, start = 0) => { p.assets.push({ ...asset('m', 60), kind: 'audio', beats: { bpm: 120, times: Array.from({ length: 119 }, (_, i) => .25 + i * .5), down: 1 } }); const m = newClip('audio', { assetId: 'm', dur: 60 }); T.addLayer(p, m, start); return m }
+  it('encaixa as emendas na batida mais próxima sem mover a música', () => {
+    const p = proj(2.1, 3.4, 1.9), m = music(p, 1); const n = fitToBeats(p, beatsOf(p, m), 0, [m.id]); expect(n).toBe(3); T.mainClips(p).forEach(c => expect((T.end(c) - 1.25) / .5 % 1).toBeCloseTo(0, 5)); expect(m.start).toBe(1); expect(T.mainClips(p).map(c => +c.dur.toFixed(2))).toEqual([2.25, 3.5, 2])
+  })
+  it('monta com duração em batidas, respeita transições e o fim do arquivo', () => {
+    const p = proj(9, 9, 9), m = music(p), b = beatsOf(p, m); T.mainClips(p)[1].trans = { type: 'fade', dur: .4 }; T.mainClips(p)[2].in = 9.2; T.mainClips(p)[2].dur = .8; fitToBeats(p, b, 4, [m.id]); const [x, y, z] = T.mainClips(p); expect(y.start + .2).toBeCloseTo(1.75, 5); expect(T.end(y)).toBeCloseTo(3.75, 5); expect(z.in + z.dur).toBeLessThanOrEqual(10.001); expect(T.end(z)).toBeCloseTo(4.25, 5); expect(x.start).toBe(0)
+  })
+  it('batida forte, metade e dobro', () => { const p = proj(4), m = music(p); expect(beatsOf(p, m, 4).slice(0, 2)).toEqual([.75, 2.75]); const b = p.assets.at(-1)!.beats!, h = rescale(b, .5); expect([h.bpm, h.times[0], h.times[h.down]]).toEqual([60, .75, .75]); expect(rescale(b, 2).times.slice(0, 3)).toEqual([.25, .5, .75]) })
+  it('velocidade na batida mantém duração e trecho', () => { const p = proj(6), m = music(p), c = p.clips[0]; c.dur = 5; expect(velocity(p, c.id, beatsOf(p, m), .8)).toBe(true); expect(c.dur).toBe(5); expect(T.sourceTime(c, 5)).toBeCloseTo(5, 5); expect(T.speedAt(c, 2.25)).toBeGreaterThan(T.speedAt(c, 2.5) * 2) })
+})

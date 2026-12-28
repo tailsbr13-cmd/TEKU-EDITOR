@@ -3,9 +3,10 @@ import { end, sourceTime, transformAt, getAsset } from '../core/timeline'
 import { animAt, BLENDS, FILTERS } from './looks'
 import { rasterText } from './text'
 import { curveTable, luts } from './color'
+import { mattes } from './matte'
 import * as SH from './shaders'
 
-export interface Frame { source: TexImageSource; w: number; h: number; key: unknown; mip?: boolean }
+export interface Frame { source: TexImageSource; w: number; h: number; key: unknown; mip?: boolean; /** segundo do arquivo original deste quadro */ t?: number }
 export interface FrameProvider { frame(c: Clip, srcTime: number): Frame | null }
 interface Tex { tex: WebGLTexture; w: number; h: number; key?: unknown; used: number; mip: boolean }
 interface Fbo { fb: WebGLFramebuffer; tex: WebGLTexture; w: number; h: number }
@@ -100,6 +101,13 @@ export class Compositor {
     }
     t.used = this.tick; return t.tex
   }
+  private maskTex(id: string, m: { px: Uint8Array; w: number; h: number; key: string }) {
+    const gl = this.gl, k = 'm' + id; let t = this.aux.get(k) as { tex: WebGLTexture; used: number; key?: string } | undefined
+    if (!t) { t = { tex: gl.createTexture()!, used: 0 }; this.aux.set(k, t); gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, t.tex); this.params() }
+    if (t.key !== m.key) { gl.activeTexture(gl.TEXTURE4); gl.bindTexture(gl.TEXTURE_2D, t.tex); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, m.w, m.h, 0, gl.RED, gl.UNSIGNED_BYTE, m.px); t.key = m.key }
+    t.used = this.tick; return t.tex
+  }
+  private held = new Map<string, { px: Uint8Array; w: number; h: number; key: string }>()
   private bind(unit: number, tex: WebGLTexture, loc: WebGLUniformLocation) { const gl = this.gl; gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(loc, unit) }
   private target(f: Fbo | null, w: number, h: number) { const gl = this.gl; gl.bindFramebuffer(gl.FRAMEBUFFER, f?.fb ?? null); gl.viewport(0, 0, w, h) }
   private quad(pr: Prog, w: number, h: number, m?: number[]) {
@@ -124,18 +132,30 @@ export class Compositor {
   private layer(p: Project, c: Clip, t: number, dst: Fbo, W: number, H: number, fp: FrameProvider, main: boolean) {
     const gl = this.gl, lt = Math.min(c.dur, Math.max(0, t - c.start)), an = animAt(c, lt), tf = transformAt(c, lt)
     const op = tf.opacity * an.a; if (op <= 0.001) return
-    let tex: Tex | null, bw: number, bh: number
+    let ft: number | undefined, tex: Tex | null, bw: number, bh: number
     const scale = tf.scale * an.s
     if (c.type === 'text') {
       const k = Math.min(W, H) / 1080, r = rasterText(c, lt, k, W, an.reveal, scale > 1.3 ? Math.min(4, Math.ceil(scale)) : 1)
       tex = this.upload(c.id, { source: r.canvas, w: r.canvas.width, h: r.canvas.height, key: r.key }); bw = r.w; bh = r.h
     } else {
-      const f = fp.frame(c, sourceTime(c, t))
+      const f = fp.frame(c, sourceTime(c, t)); ft = f?.t
       tex = f ? this.upload(c.type === 'image' ? `img:${c.assetId}` : c.id, f) : this.texs.get(c.id) ?? null
       if (tex) tex.used = this.tick
       ;[bw, bh] = baseSize(p, c, W, H)
     }
     if (!tex) return
+    // recorte de fundo: enquanto a máscara carrega, vale a anterior; sem nenhuma, a camada espera em vez de piscar o fundo
+    const mt = c.matte?.on && (c.type === 'video' || c.type === 'image') ? c.matte : null, M = mt && mattes.get(getAsset(p, mt.assetId)); let mask: WebGLTexture | null = null, mw = 1, mh = 1, soft: WebGLTexture | null = null
+    if (mt && M && !M.bad) {
+      const m = M.at(ft ?? sourceTime(c, t)) ?? this.held.get(c.id + mt.assetId); if (!m) return
+      this.held.set(c.id + mt.assetId, m); if (this.held.size > 12) this.held.delete(this.held.keys().next().value!)
+      mask = this.maskTex(c.id, m); mw = m.w; mh = m.h
+      if (mt.bg === 'blur') {
+        // desfoca só o fundo, sem a cor da pessoa vazar em volta dela
+        const q = this.fbo('mcut', Math.min(tex.w, 640), Math.min(tex.h, 640 * tex.h / tex.w)), z = this.prog('mcut', SH.MCUT); this.target(q, q.w, q.h); gl.disable(gl.BLEND); this.bind(0, tex.tex, z.u.t); this.bind(4, mask, z.u.uMat); gl.uniform1f(z.u.uInv, mt.invert ? 1 : 0); this.quad(z, q.w, q.h)
+        soft = this.blur(q.tex, q.w, q.h, 2 + mt.blur * mt.blur * 0.07 * Math.max(q.w, q.h), 'mb')
+      }
+    }
     // 1) cor, chroma, mosaico → textura da camada
     const cw = tex.w * (1 - c.crop.l - c.crop.r), ch = tex.h * (1 - c.crop.t - c.crop.b)
     const lim = c.type === 'text' ? 1 : Math.min(1, Math.max(0.05, Math.max(bw * scale / cw, bh * scale / ch)))
@@ -154,12 +174,14 @@ export class Compositor {
     gl.uniform1i(u.uCurOn, cur ? 1 : 0); gl.uniform1i(u.uCur, 2); if (cur) this.bind(2, cur, u.uCur)
     gl.uniform1i(u.uLut, 3); gl.uniform1f(u.uLutK, lut ? c.lut!.amount : 0)
     if (lut) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_3D, lut); gl.uniform1f(u.uLutN, luts.get(c.lut!.assetId)!.size) }
+    gl.uniform1i(u.uMat, 4); gl.uniform1i(u.uBgT, 5); gl.uniform1i(u.uMatOn, mask ? 1 : 0)
+    if (mask && mt) { this.bind(4, mask, u.uMat); gl.uniform2f(u.uMatTx, 1 / mw, 1 / mh); gl.uniform3f(u.uMatP, mt.edge, mt.soft, mt.invert ? 1 : 0); gl.uniform1i(u.uBgM, ['none', 'blur', 'color', 'gray'].indexOf(mt.bg)); gl.uniform3fv(u.uBgC, rgb(mt.color)); if (soft) this.bind(5, soft, u.uBgT) }
     const mk = c.mask && c.mask.type !== 'none' ? c.mask : null
     gl.uniform1i(u.uMk, mk ? ['none', 'rect', 'ellipse', 'linear', 'band'].indexOf(mk.type) : 0)
     if (mk) { gl.uniform4f(u.uMb, mk.x, mk.y, mk.w, mk.h); gl.uniform4f(u.uMp, mk.rot * Math.PI / 180, mk.feather, mk.round, mk.invert ? 1 : 0); gl.uniform1f(u.uMa, bw / bh) }
     this.quad(g, L.w, L.h)
     let out = L.tex
-    if (main && p.bg.mode === 'blur' && c.fit === 'contain' && !c.chroma.on && !mk) {
+    if (main && p.bg.mode === 'blur' && c.fit === 'contain' && !c.chroma.on && !mk && !(mask && mt?.bg === 'none')) {
       const s = Math.max(W / bw, H / bh)
       if (s > 1.01) { const bg = this.blur(L.tex, L.w, L.h, L.h * 0.06, 'bg'); this.comp(bg, dst, W, H, W / 2, H / 2, bw * s, bh * s, 0, op, 0, c) }
     }
@@ -187,7 +209,7 @@ export class Compositor {
     const bl = e.id === 'blur' ? this.blur(src.tex, W, H, e.amount * e.amount * 0.07 * Math.min(W, H) + 1, 'fx') : src.tex
     this.target(acc, W, H); const pr = this.prog('effect', SH.EFFECT), u = pr.u
     this.bind(0, src.tex, u.t); this.bind(1, bl, u.bl)
-    gl.uniform1i(u.ty, SH.fxIndex(e.id)); gl.uniform1f(u.k, e.amount); gl.uniform1f(u.T, lt * e.speed); gl.uniform1f(u.ar, W / H); gl.uniform2f(u.px, 1 / W, 1 / H)
+    gl.uniform1i(u.ty, SH.fxIndex(e.id)); const [k, T] = onBeat(e, lt); gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.ar, W / H); gl.uniform2f(u.px, 1 / W, 1 / H)
     gl.uniform1i(u.uReg, e.region ? 1 : 0); gl.uniform4f(u.uBox, 0.5 + tf.x + an.dx, 0.5 + tf.y + an.dy, e.w * tf.scale * an.s, e.h * tf.scale * an.s)
     gl.uniform1f(u.uRot, -(tf.rotation + an.r) * Math.PI / 180); gl.uniform1f(u.uFeather, e.feather); gl.uniform1i(u.uRound, e.round ? 1 : 0); gl.uniform1f(u.uOp, tf.opacity * an.a)
     this.quad(pr, W, H)
@@ -218,5 +240,12 @@ export class Compositor {
   }
   finish() { this.gl.finish() }
   dispose() { this.gl.getExtension('WEBGL_lose_context')?.loseContext(); this.lost = true }
+}
+/** Efeito preso à batida: dispara em cada uma e some em seguida. Sem batidas, segue o próprio relógio. */
+export function onBeat(e: NonNullable<Clip['effect']>, lt: number): [number, number] {
+  if (!e.beats) return [e.amount, lt * e.speed]
+  let last = -9; for (const b of e.beats) { if (b > lt + 1e-3) break; last = b }
+  const q = Math.min(0.999, Math.max(0, lt - last) / (0.4 / Math.max(0.2, e.speed)))
+  return e.id === 'pulse' ? [e.amount, q / 2] : e.id === 'flash' ? [e.amount, q / 3] : [e.amount * (1 - q) ** 2, lt]
 }
 const rgb = (h: string): number[] => { const n = parseInt(h.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] }

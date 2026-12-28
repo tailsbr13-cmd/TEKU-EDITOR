@@ -1,6 +1,6 @@
 # TEKU EDITOR: auditoria, mercado e plano
 
-Atualizado em 27/12/2026, versão 1.3.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
+Atualizado em 27/12/2026, versão 1.4.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
 
 ## 1. Auditoria da versão 1.0
 
@@ -53,9 +53,7 @@ Numa análise independente de 900 avaliações negativas do CapCut no Google Pla
 
 ### Por que alguém ainda não escolheria
 
-- Não há modelos prontos, figurinhas, músicas nem efeitos sonoros.
-- Não sincroniza com a batida e não tem curva de velocidade, muito usadas em edits de música, jogos e anime.
-- Não remove o fundo sem tela verde.
+- Não há modelos prontos, figurinhas, músicas nem efeitos sonoros. (Batida, curva de velocidade e recorte de fundo entraram na 1.4.)
 - Instalar é difícil: exige conta no GitHub, um `.zip` e aceitar avisos de segurança. Não está na Play Store.
 - Ninguém conhece a marca, não há tutoriais e faltam testes em celulares variados.
 
@@ -81,10 +79,30 @@ Fontes: [Premiere no Android](https://thenextweb.com/news/adobe-premieres-free-m
 2. ✅ **Imagem e cor.** Máscaras, curvas, LUT, exposição, filtros próprios.
 3. ✅ **Edição rápida.** Corte de silêncios com conferência na linha do tempo, detecção de cenas, melhoria de voz, volume igualado (LUFS), seleção de vários clipes, copiar e colar.
    Na 1.3: o **+** entre clipes abre uma galeria animada com 26 transições.
-4. ⬜ **Ritmo.** Detectar a batida da música, criar marcadores, alinhar cortes à batida e curva de velocidade dentro do clipe. Maior ganho para o público sugerido.
-5. ⬜ **Pronto para usar.** Modelos de projeto salvos pelo usuário, figurinhas e formas próprias, efeitos sonoros livres de direitos, estilos de legenda animada.
+4. ✅ **Ritmo (1.4).** Batida da música, cortes encaixados, montagem por número de batidas, efeitos que disparam na batida, marcadores, curva de velocidade com 6 formas prontas e velocidade na batida.
+5. 🟡 **Pronto para usar.** ✅ Coleção de 87 fontes com licença livre (1.4). ⬜ Modelos de projeto, figurinhas e formas próprias, efeitos sonoros livres de direitos, mais animações de legenda.
 6. ⬜ **Fácil de instalar.** Página de download direto, chave privada, depois Google Play. Não é recurso de edição, mas é o que mais impede novos usuários.
-7. ⬜ **IA de imagem.** Remoção de fundo sem tela verde e reenquadramento automático. Exige testes em celulares reais.
+7. 🟡 **IA de imagem.** ✅ Remover fundo sem tela verde, para pessoas e objetos (1.4). ⬜ Escolher o objeto com um toque, reenquadramento automático e medição em celulares reais.
 8. ⬜ **Projetos pesados e avançado.** Proxy 4K, cache de prévia, estabilização, multicâmera.
 
 **Fora do plano por enquanto:** sincronização na nuvem, porque exige servidor, contas e custo mensal. O arquivo `.teku` cobre a troca entre aparelhos.
+
+## Decisões técnicas da 1.4
+
+**Remover fundo.** Modelos avaliados com fotos reais, por licença, qualidade e tempo:
+
+| Modelo | Licença | Tamanho | Decisão |
+|---|---|---|---|
+| RMBG-2.0 (BRIA) | Só uso não comercial | grande | Descartado pela licença |
+| RobustVideoMatting | GPL-3.0 | 15 MB | Descartado: obrigaria a abrir o aplicativo na mesma licença |
+| BiRefNet tiny | MIT | 224 MB | Pesado demais para celular |
+| ISNet (DIS) | Apache-2.0 | 178 MB | Ótimo, mas dobraria o tamanho do aplicativo |
+| silueta | Apache-2.0 | 44 MB | Pior que o U²-Net leve nas fotos testadas |
+| **MODNet** | Apache-2.0 | 13 MB | **Usado para pessoas** (melhor cabelo e borda) |
+| **U²-Net leve** | Apache-2.0 | 4,6 MB | **Usado para objetos e animais** |
+
+A máscara é calculada uma vez, firmada entre quadros e guardada junto do projeto; prévia e exportação só a leem. A borda é refinada na placa de vídeo com a cor do quadro em resolução cheia. A placa de vídeo só faz a análise quando dá o mesmo resultado que o processador e é mais rápida; sem ela, vários quadros são analisados em paralelo.
+
+Limites: cenas com vários objetos podem confundir o modo Objeto; fios soltos de cabelo e transparências saem aproximados; clipes longos demoram em celulares sem placa compatível.
+
+**Fontes.** Só arquivos OFL-1.1 e Apache-2.0; a compilação falha se entrar outra licença. As licenças acompanham o aplicativo (Sobre › Licenças). **Arial e Impact são proprietárias** e não podem ser distribuídas: no lugar entram Arimo (mesmas medidas da Arial) e Anton ou League Gothic (peso e uso parecidos com a Impact). Quem tem a licença pode carregar o arquivo em Usar minha fonte.

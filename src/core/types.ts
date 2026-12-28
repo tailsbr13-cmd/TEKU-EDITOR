@@ -26,6 +26,8 @@ export interface Denoise { on: boolean; amount: number; assetId: string; in: num
 export interface Word { t0: number; t1: number; w: string }
 export interface TextStyle {
   font: string; size: number; color: string; bold: boolean; italic: boolean; upper: boolean
+  /** peso da fonte; sem ele vale `bold` (700 ou 400) */
+  weight?: number
   align: 'left' | 'center' | 'right'; lineHeight: number; spacing: number; maxWidth: number
   stroke: { on: boolean; color: string; width: number }
   shadow: { on: boolean; color: string; blur: number; x: number; y: number; opacity: number }
@@ -33,6 +35,10 @@ export interface TextStyle {
   /** destaque da palavra falada (precisa de `words`) */
   highlight: { mode: 'none' | 'color' | 'box' | 'reveal'; color: string }
 }
+/** Batidas de uma música: tempos em segundos do arquivo; `down` é o índice da primeira batida forte (de 4 em 4). */
+export interface Beats { bpm: number; times: number[]; down: number }
+/** Recorte automático do fundo. A máscara fica em um arquivo próprio, ligada ao tempo do arquivo original. */
+export interface Matte { on: boolean; assetId: string; edge: number; soft: number; invert: boolean; bg: 'none' | 'blur' | 'color' | 'gray'; color: string; blur: number }
 export interface Anim { id: string; dur: number }
 export interface Transition { type: string; dur: number }
 
@@ -42,7 +48,8 @@ export interface Clip {
   assetId?: string
   /** posição de entrada no arquivo original */
   in: number
-  speed: number; keepPitch: boolean; pitch: number
+  /** velocidade; com `ramp`, é a média do trecho: `dur * speed` é sempre o quanto se usa do arquivo */
+  speed: number; ramp?: [number, number][]; keepPitch: boolean; pitch: number
   reversed?: { assetId: string; in: number; len: number }
   volume: number; muted: boolean; fadeIn: number; fadeOut: number; volKeys: VolumeKey[]
   eq: number[]; denoise?: Denoise
@@ -56,12 +63,12 @@ export interface Clip {
   adj: Adjust
   filter: { id: string; amount: number }
   chroma: Chroma
-  mask?: Mask; curves?: Curves; lut?: { assetId: string; amount: number }
+  matte?: Matte; mask?: Mask; curves?: Curves; lut?: { assetId: string; amount: number }
   animIn: Anim; animOut: Anim; animLoop: Anim
   /** transição de entrada: une este clipe ao anterior da trilha principal */
   trans?: Transition
   text?: string; style?: TextStyle; words?: Word[]; caption?: boolean
-  effect?: { id: string; amount: number; speed: number; region: boolean; w: number; h: number; feather: number; round: boolean }
+  effect?: { id: string; amount: number; speed: number; region: boolean; w: number; h: number; feather: number; round: boolean; /** instantes (relativos ao clipe) em que o efeito dispara */ beats?: number[] }
 }
 
 export interface Asset {
@@ -72,6 +79,9 @@ export interface Asset {
   generated?: boolean
   /** versão sem ruído de outro arquivo, a partir do segundo `in` */
   denoiseOf?: { id: string; in: number }
+  /** máscara de recorte de outro arquivo, do segundo `in` ao `out` */
+  matteOf?: { id: string; in: number; out: number; kind: 'pessoa' | 'objeto' }
+  beats?: Beats
 }
 export interface FontAsset { family: string; assetId: string }
 

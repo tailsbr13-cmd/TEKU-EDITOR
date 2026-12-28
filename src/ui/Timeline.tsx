@@ -3,6 +3,7 @@ import { ArrowDown, ArrowUp, AudioLines, Captions, Eye, EyeOff, Film, Layers, Lo
 import type { Project, Track } from '../core/types'
 import * as T from '../core/timeline'
 import { newTrack } from '../core/factory'
+import { beatsOf } from '../core/rhythm'
 import { getVisuals, onVisuals } from '../media/assets'
 import { clock, commit, endGesture, player, st, useStore } from './store'
 import { denoise, select, toggleSelect } from './actions'
@@ -65,7 +66,7 @@ export function Timeline() {
     const wasPlaying = player.playing, group = st().multi, inGroup = !!c && group.includes(c.id), adding = !!c && (e.ctrlKey || e.metaKey || e.shiftKey || st().picking), grpMain = inGroup && T.isMain(p, c!)
     const grab = c ? (x0 - r.left - cx) / pps + t0 - c.start : 0, dur0 = c?.dur ?? 0
     const press = touch && c && !edge && !locked ? window.setTimeout(() => { if (mode === 'idle') { mode = 'move'; navigator.vibrate?.(15); if (!inGroup) select(c.id); step() } }, 280) : 0
-    const candidates = (skip: string): number[] => [0, clock.t, ...(st().project!.markers ?? []).map(m => m.t), ...st().project!.clips.filter(o => o.id !== skip && !(inGroup && group.includes(o.id))).flatMap(o => [o.start, T.end(o)])]
+    const candidates = (skip: string): number[] => [0, clock.t, ...(st().project!.markers ?? []).map(m => m.t), ...st().project!.clips.filter(o => o.id !== skip && T.isTimed(o)).flatMap(o => beatsOf(st().project!, o)), ...st().project!.clips.filter(o => o.id !== skip && !(inGroup && group.includes(o.id))).flatMap(o => [o.start, T.end(o)])]
     const near = (t: number, cs: number[]) => { let b: number | null = null; for (const x of cs) if (Math.abs(x - t) * pps < 9 && (b === null || Math.abs(x - t) < Math.abs(b - t))) b = x; return b }
     const step = () => {
       if (mode !== 'move' || !c) return
@@ -146,7 +147,7 @@ export function Timeline() {
           className={`tl-clip k-${r.t.kind} ${on ? 'on' : ''} ${dr ? 'drag' : ''} ${r.t.hidden ? 'off' : ''}`} style={{ left: left * pps, top: y, width: Math.max(4, w - 1), height: h, '--c': COLORS[r.t.kind] } as React.CSSProperties}>
           {w > 34 && <span className="tl-label" style={{ transform: `translateX(0)` }}><A />
             {c.type === 'text' ? c.text : c.type === 'video' || c.type === 'image' ? '' : c.name}
-            {c.speed !== 1 && <b>{c.speed.toFixed(2).replace(/0$/, '')}x</b>}{c.reversed && <b>◄◄</b>}{c.muted && T.isTimed(c) && <VolumeX />}{c.denoise?.on && <AudioLines />}{missing.includes(c.assetId ?? '') && <b className="bad">arquivo ausente</b>}
+            {c.ramp ? <b>〰 {c.speed.toFixed(1).replace('.', ',')}x</b> : c.speed !== 1 && <b>{c.speed.toFixed(2).replace(/0$/, '')}x</b>}{c.reversed && <b>◄◄</b>}{c.muted && T.isTimed(c) && <VolumeX />}{c.denoise?.on && <AudioLines />}{missing.includes(c.assetId ?? '') && <b className="bad">arquivo ausente</b>}
           </span>}
           {solo && !r.t.locked && <><i className="tl-h l" data-edge="l" /><i className="tl-h r" data-edge="r" /></>}
           {solo && c.keys.map(k => <button key={k.t} className="tl-key" style={{ left: k.t * pps }} aria-label={`Keyframe em ${k.t.toFixed(2)} s`} onClick={() => player.seek(c.start + k.t)} />)}
@@ -201,7 +202,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
     if (z && as && c.type !== 'audio' && z.img && z.n) {
       const tw = z.tw * r.h / z.th
       for (let k = Math.floor((a - x) / tw); x + k * tw < b; k++) {
-        const s = c.type === 'image' ? 0 : c.in + (k + 0.5) * tw / v.pps * c.speed, i = Math.min(z.n - 1, Math.max(0, Math.floor(s / Math.max(0.01, as.dur) * z.n)))
+        const s = c.type === 'image' ? 0 : T.sourceTime(c, c.start + (k + 0.5) * tw / v.pps), i = Math.min(z.n - 1, Math.max(0, Math.floor(s / Math.max(0.01, as.dur) * z.n)))
         g.drawImage(z.img, i * z.tw, 0, z.tw, z.th, x + k * tw, y, tw + 0.5, r.h)
       }
     }
@@ -210,7 +211,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
       if (c.type !== 'audio') { g.fillStyle = 'rgba(12,18,20,.55)'; g.fillRect(a, base - vh, b - a, vh) }
       g.fillStyle = c.type === 'audio' ? pal.wave : '#c9ecff'; g.beginPath()
       for (let px = Math.floor(a / 2) * 2; px < b; px += 2) {
-        const s0 = (px - x) / v.pps, i0 = Math.floor((c.in + s0 * c.speed) * z.pps), i1 = Math.max(i0 + 1, Math.floor((c.in + (s0 + 2 / v.pps) * c.speed) * z.pps)); let m = 0
+        const s0 = (px - x) / v.pps, i0 = Math.floor(T.sourceTime(c, c.start + s0) * z.pps), i1 = Math.max(i0 + 1, Math.floor(T.sourceTime(c, c.start + s0 + 2 / v.pps) * z.pps)); let m = 0
         for (let i = Math.max(0, i0), st = Math.max(1, Math.floor((i1 - i0) / 8)); i < i1 && i < z.peaks.length; i += st) if (z.peaks[i] > m) m = z.peaks[i]
         const q = Math.min(1, m / 255 * T.gainAt(c, Math.max(0, s0))) * vh * (c.type === 'audio' ? 0.46 : 0.92)
         if (c.type === 'audio') g.rect(px, base - q, 1.3, q * 2 + 0.6); else g.rect(px, base - q, 1.3, q)
@@ -219,6 +220,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
     }
     if (c.type === 'audio' && (c.fadeIn || c.fadeOut)) { g.fillStyle = 'rgba(12,18,20,.45)'; g.beginPath(); g.moveTo(x, y); g.lineTo(x + c.fadeIn * v.pps, y); g.lineTo(x, y + r.h); const e = x + cw; g.moveTo(e, y); g.lineTo(e - c.fadeOut * v.pps, y); g.lineTo(e, y + r.h); g.fill() }
     if (c.trans && kind === 'main' && !dr) { const tw = c.trans.dur * v.pps, m = g.createLinearGradient(x, 0, x + tw, 0); m.addColorStop(0, 'rgba(34,184,255,.75)'); m.addColorStop(1, 'rgba(232,107,255,.45)'); g.fillStyle = m; g.fillRect(x, y, tw, r.h) }
+    if (as?.beats && T.isTimed(c) && v.preview?.id !== c.id && as.beats.bpm / 60 * 7 < v.pps * 2) { g.fillStyle = '#ffd23f'; g.globalAlpha = .85; for (const q of beatsOf(v.p, c)) { const u = X(q) + x - X(c.start); if (u > a && u < b) { g.beginPath(); g.arc(u, y + r.h - 4, 2, 0, 7); g.fill() } } g.globalAlpha = 1 }
     const pv = v.preview?.id === c.id ? v.preview : null
     if (pv) {
       g.fillStyle = 'rgba(255,60,95,.62)'; for (const [q, e] of pv.ranges) g.fillRect(x + q * v.pps, y, Math.max(1, (e - q) * v.pps), r.h)

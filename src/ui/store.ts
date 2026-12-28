@@ -6,6 +6,7 @@ import { Player } from '../engine/player'
 import { put, del, pushVersion, saveProject } from '../media/db'
 import { background, ensureVisuals } from '../media/assets'
 import { loadFonts } from './fonts'
+import { mattes } from '../engine/matte'
 import type { SaveResult } from '../media/platform'
 enablePatches(); setAutoFreeze(true)
 
@@ -30,6 +31,7 @@ export const st = () => useStore.getState()
 export const clock = { t: 0, subs: new Set<(t: number) => void>() }
 export const player = new Player(() => st().project)
 player.onTime = t => { clock.t = t; clock.subs.forEach(f => f(t)) }
+mattes.changed = () => player.invalidate()
 background.busy = () => player.playing
 player.onState = playing => st().set({ playing })
 player.onError = m => toast(m, 'erro')
@@ -59,7 +61,7 @@ function after(p: Project) {
   if (s.multi.length) { const m = s.multi.filter(id => getClip(p, id)); if (m.length !== s.multi.length) s.set({ multi: m.length > 1 ? m : [], sel: m.at(-1) ?? null }) }
   if (s.sel && !getClip(p, s.sel)) s.set({ sel: null, tool: null })
   if (player.time > projectDur(p)) player.seek(projectDur(p))
-  p.assets.forEach(a => { if (!/^font\/|x-cube/.test(a.mime)) ensureVisuals(a) })
+  p.assets.forEach(a => { if (!/^font\/|x-cube|x-teku/.test(a.mime)) ensureVisuals(a) })
   void loadFonts(p).then(ch => { if (ch) player.invalidate() })
   if (p.luts?.length) void import('./actions').then(a => a.loadLuts(p)).then(ch => { if (ch) player.invalidate() })
   player.invalidate(); scheduleSave()
@@ -79,11 +81,12 @@ export function describe(a: Project, b: Project): string {
   if (add.length) return `Substituir ${add.length} clipes`
   if (a.markers !== b.markers) return 'Alterar marcadores'
   if (a.w !== b.w || a.h !== b.h) return `Mudar formato para ${b.w}×${b.h}`
-  if (a.assets.length !== b.assets.length) return 'Alterar biblioteca'
+  if (a.assets.length === b.assets.length && a.assets.some((x, i) => x.beats !== b.assets[i].beats)) return 'Batidas da música'
+  if (a.assets.length !== b.assets.length && b.clips.every(c => a.clips.includes(c))) return 'Alterar biblioteca'
   const ch = b.clips.filter(c => a.clips.find(x => x.id === c.id) !== c)
   if (!ch.length) return a.clips.some((c, i) => b.clips[i]?.id !== c.id) ? 'Reordenar clipes' : a.tracks !== b.tracks ? 'Alterar trilhas' : 'Configurar projeto'
   const c = ch[0], o = a.clips.find(x => x.id === c.id)! as unknown as Record<string, unknown>, n = c as unknown as Record<string, unknown>
-  const L: [string, string][] = [['text', 'Editar texto'], ['speed', 'Velocidade'], ['trans', 'Transição'], ['mask', 'Máscara'], ['curves', 'Curvas'], ['lut', 'LUT'], ['filter', 'Filtro'], ['adj', 'Cor e luz'], ['chroma', 'Chroma key'], ['crop', 'Recorte'], ['denoise', 'Remover ruído'], ['voice', 'Melhorar voz'], ['eq', 'Equalizador'], ['volume', 'Volume'], ['volKeys', 'Volume'], ['muted', 'Silenciar'], ['fadeIn', 'Fade'], ['fadeOut', 'Fade'], ['keys', 'Keyframes'], ['animIn', 'Animação'], ['animOut', 'Animação'], ['animLoop', 'Animação'], ['style', 'Estilo do texto'], ['effect', 'Ajustar efeito'], ['blend', 'Mesclagem'], ['tf', 'Posição e tamanho'], ['in', 'Aparar'], ['dur', 'Duração'], ['trackId', 'Mover de trilha'], ['start', 'Mover']]
+  const L: [string, string][] = [['text', 'Editar texto'], ['ramp', 'Curva de velocidade'], ['speed', 'Velocidade'], ['trans', 'Transição'], ['mask', 'Máscara'], ['curves', 'Curvas'], ['lut', 'LUT'], ['filter', 'Filtro'], ['adj', 'Cor e luz'], ['chroma', 'Chroma key'], ['matte', 'Remover fundo'], ['crop', 'Recorte'], ['denoise', 'Remover ruído'], ['voice', 'Melhorar voz'], ['eq', 'Equalizador'], ['volume', 'Volume'], ['volKeys', 'Volume'], ['muted', 'Silenciar'], ['fadeIn', 'Fade'], ['fadeOut', 'Fade'], ['keys', 'Keyframes'], ['animIn', 'Animação'], ['animOut', 'Animação'], ['animLoop', 'Animação'], ['style', 'Estilo do texto'], ['effect', 'Ajustar efeito'], ['blend', 'Mesclagem'], ['tf', 'Posição e tamanho'], ['in', 'Aparar'], ['dur', 'Duração'], ['trackId', 'Mover de trilha'], ['start', 'Mover']]
   return `${L.find(([k]) => o[k] !== n[k])?.[1] ?? 'Editar'}: ${ch.length > 1 ? `${ch.length} clipes` : name(c)}`
 }
 export function redo() { const s = st(), p = s.future[0]; if (!p || !s.project) return; lastKey = ''; s.set({ project: p, past: [...s.past, s.project], future: s.future.slice(1) }); after(p) }

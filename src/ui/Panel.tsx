@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import {
   AudioLines, Blend, Captions, ChevronLeft, CirclePlay, Copy, Crop, Diamond, Droplet, Film, FlipHorizontal2, FlipVertical2, Gauge, Layers, Link2, Mic, MicVocal, Clapperboard, AudioWaveform, Move, ScanEye, Spline, SwatchBook, Music, Palette, Replace, Rewind,
-  SlidersVertical, Snowflake, Sparkles, SplitSquareHorizontal, SunMedium, Trash2, Type, Unlink, Volume2, X, Combine, PaintBucket, ScanLine, WandSparkles, AlignCenterHorizontal, AlignCenterVertical, FileText, TimerReset, LayoutTemplate, RotateCcw,
+  SlidersVertical, Snowflake, Sparkles, SplitSquareHorizontal, ScanFace, Drum, SunMedium, Trash2, Type, Unlink, Volume2, X, Combine, PaintBucket, ScanLine, WandSparkles, AlignCenterHorizontal, AlignCenterVertical, FileText, TimerReset, LayoutTemplate, RotateCcw,
 } from 'lucide-react'
 import * as T from '../core/timeline'
 import type { Adjust, Clip, Ease } from '../core/types'
@@ -15,7 +15,8 @@ import { TransPicker } from './TransPicker'
 import { Group, Scenes, Silence, Voice } from './Smart'
 import { CurvesEd, LutEd, MaskEd, MyLooks } from './ColorTools'
 import { Chips, Color, Row, Seg, Slider, Toggle } from './widgets'
-import { FONTS, fontLabel } from './fonts'
+import { FontPicker } from './FontPicker'
+import { Beat, MatteEd, RampEd } from './Rhythm'
 
 type Tool = { id: string; name: string; icon: ReactNode; run?: () => void; on?: boolean; ai?: boolean }
 const edit = A.edit
@@ -60,16 +61,16 @@ function toolsFor(c: Clip): Tool[] {
   const del: Tool = { id: 'del', name: 'Excluir', icon: i(Trash2), run: A.remove }, dup: Tool = { id: 'dup', name: 'Duplicar', icon: i(Copy), run: A.duplicate }
   const j: Tool[] = join ? [{ id: 'join', name: c.caption ? 'Unir à próxima' : 'Juntar', icon: i(Combine), run: () => commit(d => { T.joinNext(d, c.id) }) }] : []
   const sp: Tool = { id: 'split', name: 'Dividir', icon: i(SplitSquareHorizontal), run: A.split }
-  const audio: Tool[] = snd ? [{ id: 'volume', name: 'Volume', icon: i(Volume2) }, { id: 'noise', name: 'Tirar ruído', icon: i(AudioLines), on: c.denoise?.on, ai: true }, { id: 'voice', name: 'Melhorar voz', icon: i(MicVocal), on: c.voice?.on }, { id: 'silence', name: 'Cortar silêncios', icon: i(AudioWaveform), ai: true }, { id: 'eq', name: 'Equalizador', icon: i(SlidersVertical), on: c.eq.some(Boolean) }] : []
+  const audio: Tool[] = snd ? [{ id: 'volume', name: 'Volume', icon: i(Volume2) }, { id: 'noise', name: 'Tirar ruído', icon: i(AudioLines), on: c.denoise?.on, ai: true }, { id: 'voice', name: 'Melhorar voz', icon: i(MicVocal), on: c.voice?.on }, { id: 'silence', name: 'Cortar silêncios', icon: i(AudioWaveform), ai: true }, { id: 'beat', name: 'Ritmo', icon: i(Drum), on: !!T.getAsset(p, c.assetId)?.beats }, { id: 'eq', name: 'Equalizador', icon: i(SlidersVertical), on: c.eq.some(Boolean) }] : []
   const cap: Tool[] = snd ? [{ id: 'cap', name: 'Legendar', icon: i(Captions), ai: true, run: () => st().set({ sheet: 'captions' }) }] : []
   const rev: Tool = { id: 'rev', name: c.reversed ? 'Desinverter' : 'Inverter', icon: i(Rewind), on: !!c.reversed, run: () => void A.reverse() }
   const anim: Tool = { id: 'anim', name: 'Animação', icon: i(CirclePlay), on: [c.animIn, c.animOut, c.animLoop].some(a => a.id !== 'none') }, frame: Tool = { id: 'frame', name: 'Posição', icon: i(Move) }, keys: Tool = { id: 'keys', name: 'Keyframes', icon: i(Diamond), on: c.keys.length > 0 }
-  if (c.type === 'audio') return [sp, ...audio, { id: 'speed', name: 'Velocidade e tom', icon: i(Gauge), on: c.speed !== 1 || c.pitch !== 0 }, { id: 'sync', name: 'Sincronizar', icon: i(Link2) }, ...cap, rev, { id: 'rep', name: 'Substituir', icon: i(Replace), run: () => void A.replaceMedia(ACCEPT.audio) }, ...j, dup, del]
+  if (c.type === 'audio') return [sp, ...audio, { id: 'speed', name: 'Velocidade e tom', icon: i(Gauge), on: c.speed !== 1 || !!c.ramp || c.pitch !== 0 }, { id: 'sync', name: 'Sincronizar', icon: i(Link2) }, ...cap, rev, { id: 'rep', name: 'Substituir', icon: i(Replace), run: () => void A.replaceMedia(ACCEPT.audio) }, ...j, dup, del]
   if (c.type === 'text') return [{ id: 'text', name: 'Editar texto', icon: i(FileText) }, { id: 'preset', name: 'Modelos', icon: i(LayoutTemplate) }, { id: 'font', name: 'Fonte', icon: i(Type) }, { id: 'look', name: 'Cor e contorno', icon: i(PaintBucket) }, anim, frame, keys, sp, ...j,
     ...(c.caption ? [{ id: 'all', name: 'Estilo em todas', icon: i(WandSparkles), run: A.styleToAll }, { id: 'srt', name: 'Salvar SRT', icon: i(Captions), run: () => void A.exportSrt() }] : []), dup, del]
   if (c.type === 'effect') return [{ id: 'effect', name: 'Ajustar', icon: i(Sparkles) }, frame, anim, keys, sp, ...j, dup, del]
   const vid = c.type === 'video'
-  return [sp, frame, { id: 'crop', name: 'Recortar', icon: i(Crop), on: Object.values(c.crop).some(Boolean) }, ...(vid ? [{ id: 'speed', name: 'Velocidade', icon: i(Gauge), on: c.speed !== 1 }] : []), ...audio, ...cap,
+  return [sp, frame, { id: 'crop', name: 'Recortar', icon: i(Crop), on: Object.values(c.crop).some(Boolean) }, ...(vid ? [{ id: 'speed', name: 'Velocidade', icon: i(Gauge), on: c.speed !== 1 || !!c.ramp }] : []), { id: 'matte', name: 'Remover fundo', icon: i(ScanFace), on: !!c.matte?.on, ai: true }, ...audio, ...cap,
     { id: 'filter', name: 'Filtros', icon: i(Palette), on: c.filter.id !== 'none' }, { id: 'color', name: 'Cor e luz', icon: i(SunMedium) }, { id: 'curves', name: 'Curvas', icon: i(Spline), on: !!c.curves }, { id: 'lut', name: 'LUT', icon: i(SwatchBook), on: !!c.lut }, { id: 'mask', name: 'Máscara', icon: i(ScanEye), on: !!c.mask && c.mask.type !== 'none' }, { id: 'blurs', name: 'Desfoque', icon: i(Droplet), on: c.adj.blur > 0 || c.adj.mosaic > 0 },
     { id: 'chroma', name: 'Chroma key', icon: i(ScanLine), on: c.chroma.on }, { id: 'blend', name: 'Opacidade', icon: i(Blend) }, anim, keys, ...(main && c !== T.mainClips(p)[0] ? [{ id: 'trans', name: 'Transição', icon: i(Blend), on: !!c.trans }] : []),
     ...(vid ? [{ id: 'scenes', name: 'Achar cenas', icon: i(Clapperboard) }, { id: 'freeze', name: 'Congelar', icon: i(Snowflake), run: () => void A.freeze() }, rev, ...(snd ? [{ id: 'ext', name: 'Separar som', icon: i(Unlink), run: A.extractAudio }] : [])] : [{ id: 'dur', name: 'Duração', icon: i(TimerReset) }]),
@@ -104,8 +105,10 @@ function Editor({ c, tool }: { c: Clip; tool: string }) {
     case 'dur': return <Slider label="Duração" value={c.dur} def={4} min={0.2} max={30} step={0.1} fmt={v => v.toFixed(1)} onChange={v => commit(p => T.trimClip(p, c.id, 'r', T.getClip(p, c.id)!.start + v), 'dur')} />
     case 'effect': return <Effect c={c} />
     case 'text': return <TextEdit c={c} />
-    case 'preset': return <><div className="presets">{PRESETS.map(q => <button key={q.id} onClick={() => edit(x => applyPreset(x, q.id))} style={{ fontFamily: `"${q.style.font}"`, fontWeight: q.style.bold ? 700 : 400, color: q.style.color, textTransform: q.style.upper ? 'uppercase' : 'none', background: q.style.bg?.on ? q.style.bg.color : undefined, WebkitTextStroke: q.style.stroke?.on ? `3px ${q.style.stroke.color}` : undefined, paintOrder: 'stroke', textShadow: q.style.shadow?.on ? `0 0 8px ${q.style.shadow.color ?? '#000'}` : undefined }}>{q.name}</button>)}</div>{c.caption && <button className="btn main" onClick={A.styleToAll}><WandSparkles />Aplicar a todas as legendas</button>}</>
-    case 'font': return <FontEd c={c} />
+    case 'preset': return <><div className="presets">{PRESETS.map(q => <button key={q.id} onClick={() => edit(x => applyPreset(x, q.id))} style={{ fontFamily: `"${q.style.font}"`, fontWeight: q.style.weight ?? (q.style.bold ? 700 : 400), color: q.style.color, textTransform: q.style.upper ? 'uppercase' : 'none', background: q.style.bg?.on ? q.style.bg.color : undefined, WebkitTextStroke: q.style.stroke?.on ? `3px ${q.style.stroke.color}` : undefined, paintOrder: 'stroke', textShadow: q.style.shadow?.on ? `0 0 8px ${q.style.shadow.color ?? '#000'}` : undefined }}>{q.name}</button>)}</div>{c.caption && <button className="btn main" onClick={A.styleToAll}><WandSparkles />Aplicar a todas as legendas</button>}</>
+    case 'font': return <FontPicker c={c} />
+    case 'beat': return <Beat c={c} />
+    case 'matte': return <MatteEd c={c} />
     case 'look': return <Look c={c} />
   }
   return null
@@ -148,7 +151,9 @@ function Keys({ c }: { c: Clip }) {
 }
 function Speed({ c }: { c: Clip }) {
   const set = (v: number) => commit(p => T.setSpeed(p, c.id, v), 'speed')
-  return <><Slider label="Velocidade" value={Math.log2(c.speed)} min={-3.32} max={4} step={0.01} fmt={v => (2 ** v).toFixed(2)} parse={n => Math.log2(Math.max(0.1, n))} onChange={v => set(Math.abs(v) < 0.04 ? 1 : Math.round(2 ** v * 100) / 100)} />
+  const [tab, setTab] = useState(c.ramp ? 'curva' : 'fixa')
+  if (tab === 'curva') return <><Seg value={tab} options={[['fixa', 'Constante'], ['curva', 'Curva']]} onChange={setTab} /><RampEd c={c} />{T.hasAudio(st().project!, c) && <Toggle label="Manter o tom da voz" on={c.keepPitch} onChange={v => edit(x => { x.keepPitch = v })} />}</>
+  return <><Seg value={tab} options={[['fixa', 'Constante'], ['curva', 'Curva']]} onChange={setTab} /><Slider label={c.ramp ? 'Velocidade média' : 'Velocidade'} value={Math.log2(c.speed)} min={-3.32} max={4} step={0.01} fmt={v => (2 ** v).toFixed(2)} parse={n => Math.log2(Math.max(0.1, n))} onChange={v => set(Math.abs(v) < 0.04 ? 1 : Math.round(2 ** v * 100) / 100)} />
     <Chips items={['0.1', '0.25', '0.5', '0.75', '1', '1.5', '2', '4', '8', '16'].map(x => [x, x.replace('.', ',') + 'x'] as const)} value={String(c.speed)} onPick={x => set(+x)} />
     <p className="hint">Duração: {sec(c.dur)}. Abaixo de 1x é câmera lenta, acima é acelerado.</p>
     {T.hasAudio(st().project!, c) && <><Toggle label="Manter o tom da voz" on={c.keepPitch} onChange={v => edit(x => { x.keepPitch = v })} /><Slider label="Tom (semitons)" value={c.pitch} min={-12} max={12} step={1} fmt={v => `${Math.round(v)}`} onChange={v => edit(x => { x.pitch = v }, 'pitch')} /></>}</>
@@ -204,14 +209,6 @@ export function setText(c: Clip, v: string) {
   else { const a = o[0]?.t0 ?? 0, b = o.at(-1)?.t1 ?? c.dur, L = w.reduce((n, x) => n + x.length + 1, 0); let k = 0; c.words = w.map(x => { const t0 = a + (b - a) * k / L; k += x.length + 1; return { w: x, t0, t1: a + (b - a) * k / L } }) }
 }
 const sty = (f: (s: NonNullable<Clip['style']>) => void, k = '') => edit(x => { x.style ??= style0(); f(x.style) }, k)
-function FontEd({ c }: { c: Clip }) {
-  const p = useStore(s => s.project)!, s = c.style!
-  return <><div className="fonts">{[...p.fonts.map(f => f.family), ...FONTS].map(f => <button key={f} className={s.font === f ? 'on' : ''} aria-pressed={s.font === f} style={{ fontFamily: `"${f}"` }} onClick={() => sty(x => { x.font = f })}>{fontLabel(f)}</button>)}</div><button className="btn" onClick={() => void A.addFont()}>Usar minha fonte (TTF, OTF)</button>
-    <Slider label="Tamanho" value={s.size} def={90} min={16} max={320} step={1} fmt={v => `${Math.round(v)}`} onChange={v => sty(x => { x.size = v }, 'fs')} />
-    <div className="btns"><button className={`btn ${s.bold ? 'on' : ''}`} onClick={() => sty(x => { x.bold = !x.bold })}><b>Negrito</b></button><button className={`btn ${s.italic ? 'on' : ''}`} onClick={() => sty(x => { x.italic = !x.italic })}><i>Itálico</i></button><button className={`btn ${s.upper ? 'on' : ''}`} onClick={() => sty(x => { x.upper = !x.upper })}>MAIÚSCULAS</button></div>
-    <Row label="Alinhar"><Seg value={s.align} options={[['left', 'Esquerda'], ['center', 'Centro'], ['right', 'Direita']]} onChange={v => sty(x => { x.align = v })} /></Row>
-    <Slider label="Entre linhas" value={s.lineHeight} def={1.15} min={0.7} max={2.5} step={0.05} onChange={v => sty(x => { x.lineHeight = v }, 'lh')} /><Slider label="Entre letras" value={s.spacing} min={-5} max={40} step={0.5} fmt={v => v.toFixed(1)} onChange={v => sty(x => { x.spacing = v }, 'ls')} /><Slider label="Largura máxima" value={s.maxWidth} def={0.86} min={0.1} max={1} onChange={v => sty(x => { x.maxWidth = v }, 'mw')} /></>
-}
 function Look({ c }: { c: Clip }) {
   const s = c.style!
   return <><Color label="Cor do texto" value={s.color} onChange={v => sty(x => { x.color = v }, 'k1')} />

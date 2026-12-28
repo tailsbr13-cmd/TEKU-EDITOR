@@ -3,7 +3,8 @@ type Ctx = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
 export interface TextRaster { canvas: OffscreenCanvas; w: number; h: number; key: string }
 interface W { s: string; x: number; y: number; w: number; i: number }
 
-const font = (s: TextStyle, k: number) => `${s.italic ? 'italic ' : ''}${s.bold ? 700 : 400} ${s.size * k}px "${s.font}", "Archivo Variable", sans-serif`
+export const weightOf = (s: TextStyle) => s.weight ?? (s.bold ? 700 : 400)
+const font = (s: TextStyle, k: number) => `${s.italic ? 'italic ' : ''}${weightOf(s)} ${s.size * k}px "${s.font}", "Archivo Variable", sans-serif`
 const setSpacing = (g: Ctx, v: string) => { if ('letterSpacing' in g) (g as CanvasRenderingContext2D).letterSpacing = v }
 const measureCanvas = typeof OffscreenCanvas !== 'undefined' ? new OffscreenCanvas(8, 8).getContext('2d')! : null
 

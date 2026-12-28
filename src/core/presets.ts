@@ -14,6 +14,10 @@ export const PRESETS: Preset[] = [
   { id: 'etiqueta', name: 'Etiqueta', animIn: 'up', style: { ...off, font: 'Poppins', size: 60, bold: true, upper: false, color: '#111111', bg: { on: true, color: '#ffffff', opacity: 1, radius: 20, pad: 24 } } },
   { id: 'neon', name: 'Neon', style: { ...off, font: 'Righteous', size: 82, bold: false, upper: false, color: '#ffffff', shadow: { on: true, color: '#ff2bd6', blur: 34, x: 0, y: 0, opacity: 1 }, highlight: { mode: 'color', color: '#7dfcff' } } },
   { id: 'gibi', name: 'Gibi', animIn: 'pop', style: { ...off, font: 'Bangers', size: 96, bold: false, upper: true, color: '#fff36b', stroke: { on: true, color: '#1d1147', width: 9 } } },
+  { id: 'viral', name: 'Viral', animIn: 'pop', style: { ...off, font: 'Montserrat', size: 88, bold: true, weight: 900, upper: true, color: '#ffffff', stroke: { on: true, color: '#000000', width: 11 }, shadow: { on: true, blur: 6, y: 5, opacity: .7 }, highlight: { mode: 'color', color: '#39ff6a' } } },
+  { id: 'cartao', name: 'Cartão', style: { ...off, font: 'TikTok Sans', size: 62, bold: true, weight: 700, upper: false, color: '#111111', bg: { on: true, color: '#ffffff', opacity: 1, radius: 16, pad: 18 } } },
+  { id: 'cartum', name: 'Cartum', animIn: 'pop', style: { ...off, font: 'Luckiest Guy', size: 90, bold: false, upper: true, color: '#ffffff', stroke: { on: true, color: '#2a1466', width: 10 }, highlight: { mode: 'color', color: '#ffd23f' } } },
+  { id: 'editorial', name: 'Editorial', animIn: 'fade', style: { ...off, font: 'Instrument Serif', size: 92, bold: false, upper: false, color: '#ffffff', shadow: { on: true, blur: 12, y: 3, opacity: .6 } } },
   { id: 'mao', name: 'À mão', style: { ...off, font: 'Caveat', size: 92, bold: true, upper: false, color: '#ffffff', shadow: { on: true, blur: 8, y: 3, opacity: .6 } } },
 ]
 export function applyPreset(c: Clip, id: string) {

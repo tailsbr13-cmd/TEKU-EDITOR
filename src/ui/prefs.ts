@@ -6,8 +6,8 @@ export type Theme = 'escuro' | 'claro'
 export type Quality = 'auto' | 'alta' | 'media' | 'baixa'
 export interface MyLook { id: string; name: string; adj: Adjust; curves?: Curves; filter: { id: string; amount: number } }
 export interface MyExport { name: string; s: ExportSettings }
-interface Data { theme: Theme; scale: number; panelW: number; libW: number; lib: boolean; tlH: number; side: 'direita' | 'esquerda'; quality: Quality; keys: Record<string, string>; looks: MyLook[]; exports: MyExport[] }
-export const DEFAULTS: Data = { theme: 'escuro', scale: 1, panelW: 316, libW: 232, lib: true, tlH: 0.38, side: 'direita', quality: 'auto', keys: {}, looks: [], exports: [] }
+interface Data { theme: Theme; scale: number; panelW: number; libW: number; lib: boolean; tlH: number; side: 'direita' | 'esquerda'; quality: Quality; keys: Record<string, string>; looks: MyLook[]; exports: MyExport[]; fonts: string[] }
+export const DEFAULTS: Data = { theme: 'escuro', scale: 1, panelW: 316, libW: 232, lib: true, tlH: 0.38, side: 'direita', quality: 'auto', keys: {}, looks: [], exports: [], fonts: [] }
 const KEY = 'teku-preferencias'
 function read(): Data { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return { ...DEFAULTS } } }
 export const usePrefs = create<Data>(() => read())

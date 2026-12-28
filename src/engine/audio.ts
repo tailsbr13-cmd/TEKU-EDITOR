@@ -1,6 +1,6 @@
 import { AudioSampleSink, type AudioSample, type Input } from 'mediabunny'
 import type { Asset, Clip, Project } from '../core/types'
-import { end, gainAt, getAsset, hasAudio, isTimed } from '../core/timeline'
+import { end, gainAt, getAsset, hasAudio, isTimed, sourceTime, speedAt } from '../core/timeline'
 import { EQ_FREQS } from '../core/factory'
 import { openInput } from '../media/assets'
 import { VoiceEnhancer, Equalizer, limit, Resampler, silence, SR, varispeed, type Source, type Stereo } from './dsp'
@@ -52,14 +52,14 @@ export class PcmStream implements Source {
 
 /** O arquivo tratado cobre todo o trecho usado pelo clipe? */
 export const covers = (x: Asset, c: Clip) => { const o = x.denoiseOf?.in ?? 0; return c.in >= o - 0.05 && c.in + c.dur * c.speed <= o + x.dur + 0.1 }
-const soundKey = (c: Clip) => JSON.stringify([c.assetId, c.start, c.in, c.speed, c.keepPitch, c.pitch, c.denoise, c.eq, c.voice])
+const soundKey = (c: Clip) => JSON.stringify([c.assetId, c.start, c.in, c.speed, c.ramp, c.keepPitch, c.pitch, c.denoise, c.eq, c.voice])
 
 class Voice {
   key: string; pos: number
   private dry: PcmStream; private wet?: PcmStream; private chain: Source; private eq: Equalizer; private fx?: VoiceEnhancer
   constructor(p: Project, public clip: Clip, at: number) {
     this.key = soundKey(clip); this.pos = at
-    const src = clip.in + (at / SR - clip.start) * clip.speed
+    const src = sourceTime(clip, at / SR)
     this.dry = new PcmStream(getAsset(p, clip.assetId)!, src)
     let s: Source = this.dry
     const d = clip.denoise, x = d?.on && d.amount > 0 ? getAsset(p, d.assetId) : undefined
@@ -68,7 +68,7 @@ class Voice {
       const wet = (this.wet = new PcmStream(w, src - d.in)), dry = this.dry, k = d.amount
       s = { async read(n) { const [a, b] = await Promise.all([dry.read(n), wet.read(n)]); for (let c = 0; c < 2; c++) for (let i = 0; i < n; i++) a[c][i] += (b[c][i] - a[c][i]) * k; return a } }
     }
-    this.chain = varispeed(s, clip.speed, clip.pitch, clip.keepPitch)
+    this.chain = varispeed(s, clip.speed, clip.pitch, clip.keepPitch, clip.ramp && (i => speedAt(clip, (at + i) / SR)))
     this.eq = new Equalizer(clip.eq, EQ_FREQS)
     if (clip.voice?.on) this.fx = new VoiceEnhancer(clip.voice.amount, clip.voice.gain)
   }
