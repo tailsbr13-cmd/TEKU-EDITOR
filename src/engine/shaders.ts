@@ -9,7 +9,7 @@ void main(){ uv = p; vec2 q = (uM*vec3(p,1.)).xy; gl_Position = vec4(q/uSize*2.-
 export const COPY = HEAD + `uniform sampler2D t; uniform float uFlip; void main(){ o = texture(t, vec2(uv.x, mix(uv.y, 1.-uv.y, uFlip))); }`
 
 /** Recorte, mosaico, chroma key, correção de cor e filtro. */
-export const GRADE = HEAD + `
+const grade = (mat: boolean) => HEAD + `
 uniform sampler2D t; uniform vec4 uCrop; uniform vec2 uTexel, uOut; uniform float uMosaic, uSharp;
 uniform vec4 uA; /* brilho contraste saturação temperatura */ uniform vec4 uB; /* matiz luzes sombras vinheta */
 uniform bool uKey; uniform vec3 uKeyC; uniform vec3 uKeyP;
@@ -23,7 +23,7 @@ float mask(){
   else if(uMk==2){ float l = length(q/h); d = (l-1.)*min(h.x,h.y); }
   else if(uMk==3) d = q.y; else d = abs(q.y)-h.y;
   float m = 1.-smoothstep(-f, f, d); return uMp.w>.5 ? 1.-m : m; }
-uniform bool uMatOn; uniform sampler2D uMat, uBgT; uniform vec2 uMatTx; uniform vec3 uMatP; uniform int uBgM; uniform vec3 uBgC;
+${mat ? `uniform sampler2D uMat, uBgT; uniform vec2 uMatTx; uniform vec3 uMatP; uniform int uBgM; uniform vec3 uBgC;
 /** Máscara do recorte. Na borda, olha a cor do vídeo em resolução cheia para decidir a que lado cada ponto pertence. */
 float cut(vec2 u){
   float m = texture(uMat,u).r, a = texture(uMat,u+uMatTx*1.5).r, b = texture(uMat,u-uMatTx*1.5).r, d = texture(uMat,u+uMatTx*vec2(1.5,-1.5)).r, e = texture(uMat,u+uMatTx*vec2(-1.5,1.5)).r;
@@ -33,7 +33,7 @@ float cut(vec2 u){
     for(int y=-1;y<=1;y++) for(int x=-1;x<=1;x++){ vec2 q = g+vec2(x,y)*uMatTx, r = (q-u)/uMatTx; vec3 z = texture(t,q).rgb-c; float w = exp(-dot(z,z)*70.-dot(r,r)*.45); S += w*texture(uMat,q).r; W += w; }
     m = mix(m, S/W, min(1.,W*4.)*.85);
   }
-  float w = mix(.06,.5,uMatP.y), k = .5+uMatP.x*.4; m = clamp((m-(k-w))/(2.*w),0.,1.); return uMatP.z>.5 ? 1.-m : m; }
+  float w = mix(.06,.5,uMatP.y), k = .5+uMatP.x*.4; m = clamp((m-(k-w))/(2.*w),0.,1.); return uMatP.z>.5 ? 1.-m : m; }` : ''}
 vec2 cc(vec3 c){ return vec2(-.168736*c.r-.331264*c.g+.5*c.b, .5*c.r-.418688*c.g-.081312*c.b); }
 void main(){
   vec2 u = uv;
@@ -61,14 +61,16 @@ void main(){
     c = mix(c, clamp(f,0.,1.), uF);
   }
   if(uB.w!=0.){ float d = distance(uv,vec2(.5))*1.414; c *= 1.-uB.w*smoothstep(.35,1.05,d); }
-  if(uMatOn){
+  ${mat ? `{
     float m = cut(mix(uCrop.xy, 1.-uCrop.zw, uv));
     if(uBgM==0) a *= m;
     else { vec4 z = texture(uBgT, mix(uCrop.xy, 1.-uCrop.zw, uv)); vec3 g = uBgM==1 ? z.rgb/max(z.a,.004) : uBgM==2 ? uBgC : vec3(luma(c)); c = mix(clamp(g,0.,1.), c, m); }
-  }
+  }` : ''}
   if(uMk>0) a *= mask();
   o = vec4(clamp(c,0.,1.)*a, a);
 }`
+/** Duas versões: o cálculo do recorte só existe na que é usada por clipes recortados, para não pesar nos demais. */
+export const GRADE = grade(false), GRADE_MAT = grade(true)
 /** Só o fundo, com a pessoa retirada, para ser desfocado em separado. */
 export const MCUT = HEAD + `uniform sampler2D t, uMat; uniform float uInv; void main(){ float m = texture(uMat,uv).r; m = uInv>.5 ? 1.-m : m; m = 1.-smoothstep(.02,.5,m); o = vec4(texture(t,uv).rgb*m, max(m,.004)); }`
 export const BLUR = HEAD + `uniform sampler2D t; uniform vec2 uD; void main(){ vec4 s = texture(t,uv)*.1964; float w[6]=float[](.1748,.1213,.0655,.0275,.0090,.0024);

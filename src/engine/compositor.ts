@@ -159,7 +159,7 @@ export class Compositor {
     // 1) cor, chroma, mosaico → textura da camada
     const cw = tex.w * (1 - c.crop.l - c.crop.r), ch = tex.h * (1 - c.crop.t - c.crop.b)
     const lim = c.type === 'text' ? 1 : Math.min(1, Math.max(0.05, Math.max(bw * scale / cw, bh * scale / ch)))
-    const L = this.fbo('layer', cw * lim, ch * lim), g = this.prog('grade', SH.GRADE), u = g.u, a = c.adj
+    const L = this.fbo('layer', cw * lim, ch * lim), g = mask ? this.prog('gradeM', SH.GRADE_MAT) : this.prog('grade', SH.GRADE), u = g.u, a = c.adj
     this.target(L, L.w, L.h); gl.disable(gl.BLEND); this.bind(0, tex.tex, u.t)
     gl.uniform4f(u.uCrop, c.crop.l, c.crop.t, c.crop.r, c.crop.b); gl.uniform2f(u.uTexel, 1 / tex.w, 1 / tex.h); gl.uniform2f(u.uOut, L.w, L.h)
     gl.uniform1f(u.uMosaic, a.mosaic); gl.uniform1f(u.uSharp, a.sharpen)
@@ -174,8 +174,7 @@ export class Compositor {
     gl.uniform1i(u.uCurOn, cur ? 1 : 0); gl.uniform1i(u.uCur, 2); if (cur) this.bind(2, cur, u.uCur)
     gl.uniform1i(u.uLut, 3); gl.uniform1f(u.uLutK, lut ? c.lut!.amount : 0)
     if (lut) { gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_3D, lut); gl.uniform1f(u.uLutN, luts.get(c.lut!.assetId)!.size) }
-    gl.uniform1i(u.uMat, 4); gl.uniform1i(u.uBgT, 5); gl.uniform1i(u.uMatOn, mask ? 1 : 0)
-    if (mask && mt) { this.bind(4, mask, u.uMat); gl.uniform2f(u.uMatTx, 1 / mw, 1 / mh); gl.uniform3f(u.uMatP, mt.edge, mt.soft, mt.invert ? 1 : 0); gl.uniform1i(u.uBgM, ['none', 'blur', 'color', 'gray'].indexOf(mt.bg)); gl.uniform3fv(u.uBgC, rgb(mt.color)); if (soft) this.bind(5, soft, u.uBgT) }
+    if (mask && mt) { gl.uniform1i(u.uBgT, 5); this.bind(4, mask, u.uMat); gl.uniform2f(u.uMatTx, 1 / mw, 1 / mh); gl.uniform3f(u.uMatP, mt.edge, mt.soft, mt.invert ? 1 : 0); gl.uniform1i(u.uBgM, ['none', 'blur', 'color', 'gray'].indexOf(mt.bg)); gl.uniform3fv(u.uBgC, rgb(mt.color)); if (soft) this.bind(5, soft, u.uBgT) }
     const mk = c.mask && c.mask.type !== 'none' ? c.mask : null
     gl.uniform1i(u.uMk, mk ? ['none', 'rect', 'ellipse', 'linear', 'band'].indexOf(mk.type) : 0)
     if (mk) { gl.uniform4f(u.uMb, mk.x, mk.y, mk.w, mk.h); gl.uniform4f(u.uMp, mk.rot * Math.PI / 180, mk.feather, mk.round, mk.invert ? 1 : 0); gl.uniform1f(u.uMa, bw / bh) }
