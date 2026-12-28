@@ -19,7 +19,7 @@ class RemoteMixer {
 export class Player {
   playing = false; time = 0; level = 0
   /** o aparelho não acompanha a prévia na resolução normal; vale até fechar o aplicativo */
-  slow = false; onSlow?: () => void
+  slow: 0 | 1 | 2 = 0; onSlow?: () => void
   private pace = 0; private lastTick = 0; private late = 0
   onTime?: (t: number) => void; onState?: (playing: boolean) => void; onError?: (m: string) => void
   private comp?: Compositor; private prov = new PreviewProvider(() => this.invalidate())
@@ -107,7 +107,7 @@ export class Player {
     // menos de ~14 quadros por segundo, ou som atrasado, por mais de 1 s: reduz a resolução da prévia
     const tick = performance.now(), gap = this.lastTick ? Math.min(1000, tick - this.lastTick) : 16; this.lastTick = tick
     this.pace += (gap - this.pace) * 0.15; this.late = this.pace > 72 ? this.late + gap : 0
-    if (!this.slow && this.late > 1000) { this.slow = true; this.onSlow?.() }
+    if (this.slow < 2 && this.late > 1000) { this.slow = this.slow ? 2 : 1; this.late = 0; this.onSlow?.() }
     // som primeiro: com pouca reserva, a imagem abre mão de quadros para o processador dar conta do áudio
     const ahead = this.started ? this.c0 + this.ready / SR - this.t0 - now : 0, t = performance.now()
     if (ahead > 0.4 || t - this.drawn > (ahead > 0.15 ? 180 : 400)) { this.draw(); this.drawn = t }
