@@ -2,7 +2,7 @@
 import { AudioSample, AudioSampleSource, CanvasSink, CanvasSource, Mp4OutputFormat, Output, StreamTarget, WavOutputFormat, WebMOutputFormat, canEncodeAudio } from 'mediabunny'
 import type { Asset } from '../core/types'
 import { uid } from '../core/factory'
-import { assetUrl, openInput, probe } from '../media/assets'
+import { assetUrl, openInput, videoTrack, probe } from '../media/assets'
 import { mediaWriter, saveMedia } from '../media/platform'
 import { ensureAudioEncoders, pickAccel } from './exporter'
 import { PcmStream } from './audio'
@@ -37,7 +37,7 @@ export async function reverseMedia(a: Asset, from: number, to: number, onProgres
       }
     }
     if (vs) {
-      const sink = new CanvasSink((await input.getPrimaryVideoTrack())!, { poolSize: 0, width: w, height: h, fit: 'fill' })
+      const sink = new CanvasSink((await videoTrack(input))!, { poolSize: 0, width: w, height: h, fit: 'fill' })
       // decodifica blocos do fim para o começo; o tamanho do bloco respeita a memória
       const block = Math.max(4, Math.min(45, Math.floor(180e6 / (w * h * 4)))) / fps
       for (let b = to; b > from + 1e-4;) {
@@ -55,7 +55,7 @@ export async function reverseMedia(a: Asset, from: number, to: number, onProgres
 export async function grabFrame(a: Asset, t: number): Promise<Asset> {
   const input = await openInput(a); let blob: Blob, w: number, h: number
   try {
-    const v = await input.getPrimaryVideoTrack()
+    const v = await videoTrack(input)
     const c = new OffscreenCanvas(a.w, a.h), g = c.getContext('2d')!; w = a.w; h = a.h
     if (v && await v.canDecode()) {
       const f = await new CanvasSink(v).getCanvas(Math.min(a.dur - 1e-3, Math.max(await v.getFirstTimestamp(), t)) + 1e-4)

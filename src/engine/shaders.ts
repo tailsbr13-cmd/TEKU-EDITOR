@@ -1,4 +1,4 @@
-const HEAD = `#version 300 es
+export const HEAD = `#version 300 es
 precision highp float; in vec2 uv; out vec4 o;
 float rnd(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233)))*43758.5453); }
 float luma(vec3 c){ return dot(c, vec3(.2126,.7152,.0722)); }

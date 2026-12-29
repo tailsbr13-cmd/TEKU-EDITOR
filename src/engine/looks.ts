@@ -1,3 +1,5 @@
+import { FX, FX_GROUPS } from './fx'
+import { TR } from './trans'
 /** Catálogo de filtros, efeitos, transições e animações. Cada item aqui tem implementação no compositor. */
 export interface Look { id: string; name: string; lift?: number[]; gamma?: number[]; gain?: number[]; sat?: number; con?: number; fade?: number }
 export const FILTERS: Look[] = [
@@ -16,19 +18,27 @@ export const FILTERS: Look[] = [
   { id: 'pb', name: 'P&B', sat: 0, con: 1.08 },
   { id: 'noir', name: 'Noir', sat: 0, con: 1.5, gamma: [.9, .9, .9] },
 ]
-export const EFFECTS = [
-  { id: 'mosaic', name: 'Mosaico', region: true }, { id: 'blur', name: 'Desfoque', region: true },
-  { id: 'zoomblur', name: 'Zoom radial' }, { id: 'glitch', name: 'Glitch' }, { id: 'rgb', name: 'RGB separado' },
-  { id: 'shake', name: 'Tremor' }, { id: 'pulse', name: 'Batida' }, { id: 'vhs', name: 'VHS' }, { id: 'grain', name: 'Granulado' },
-  { id: 'wave', name: 'Ondas' }, { id: 'mirror', name: 'Espelho' }, { id: 'flash', name: 'Flash' }, { id: 'leak', name: 'Luz vazada' },
-  { id: 'vignette', name: 'Vinheta' }, { id: 'edges', name: 'Contornos' }, { id: 'poster', name: 'Pôster' }, { id: 'negative', name: 'Negativo' },
+/** `tags` são outros nomes pelos quais as pessoas procuram; `flash` avisa que a imagem pisca forte. */
+export interface Item { id: string; name: string; group: string; tags?: string; flash?: boolean; region?: boolean }
+export { FX_GROUPS }
+export const EFFECTS: Item[] = [
+  { id: 'mosaic', name: 'Mosaico', group: 'digital', region: true, tags: 'censura pixelar esconder rosto' }, { id: 'blur', name: 'Desfoque', group: 'lente', region: true, tags: 'blur gaussiano esconder' },
+  { id: 'zoomblur', name: 'Zoom radial', group: 'lente', tags: 'radial zoom blur' }, { id: 'glitch', name: 'Glitch', group: 'digital', tags: 'falha erro' }, { id: 'rgb', name: 'RGB separado', group: 'digital', tags: 'rgb split cor' },
+  { id: 'shake', name: 'Tremor', group: 'mov', tags: 'shake câmera' }, { id: 'pulse', name: 'Batida', group: 'mov', tags: 'pulse zoom música' }, { id: 'vhs', name: 'VHS', group: 'retro', tags: 'fita cassete anos 80 90' }, { id: 'grain', name: 'Granulado', group: 'cinema', tags: 'grain filme ruído textura' },
+  { id: 'wave', name: 'Ondas', group: 'lente', tags: 'wave ondular' }, { id: 'mirror', name: 'Espelho', group: 'tela', tags: 'mirror simetria' }, { id: 'flash', name: 'Flash', group: 'luz', tags: 'clarão branco piscar', flash: true }, { id: 'leak', name: 'Luz vazada', group: 'luz', tags: 'light leak vazamento' },
+  { id: 'vignette', name: 'Vinheta', group: 'cinema', tags: 'vignette bordas escuras' }, { id: 'edges', name: 'Contornos', group: 'arte', tags: 'edges bordas linhas' }, { id: 'poster', name: 'Pôster', group: 'arte', tags: 'posterize cores chapadas' }, { id: 'negative', name: 'Negativo', group: 'cor', tags: 'invert inverter' },
+  ...FX,
 ]
-export const TRANS_GROUPS = [['basica', 'Básicas'], ['mov', 'Movimento'], ['forma', 'Formas'], ['estilo', 'Estilo']] as const
-export const TRANSITIONS: { id: string; name: string; group: string }[] = [
+/** Os mais procurados na pesquisa de 29/12/2026 (docs/PLANO.md). */
+export const HOT_FX = ['halo', 'impacto', 'pelicula', 'rastro', 'rgb', 'soco', 'halacao', 'estrobo', 'super8', 'neon', 'linhas', 'canelado', 'vhs', 'escorre', 'quadrinhos', 'passos', 'flare', 'aberra', 'sonho', 'janela', 'anamorfico', 'recorte', 'descartavel', 'glitch']
+export const HOT_TR = ['hiper', 'whip', 'canais', 'giroblur', 'queima', 'foto', 'flash', 'chicL', 'glitch', 'vortice', 'blur', 'escorrer', 'lente', 'arcoiris', 'rasgar', 'cubo', 'estouro', 'tinta', 'shake', 'pagina', 'elastico', 'fita', 'filme', 'liquida']
+export const TRANS_GROUPS = [['basica', 'Básicas'], ['mov', 'Movimento'], ['luz', 'Luz'], ['forma', 'Formas'], ['digital', 'Digital'], ['tresd', '3D'], ['org', 'Orgânicas']] as const
+export const TRANSITIONS: Item[] = [
   { id: 'fade', name: 'Dissolver', group: 'basica' }, { id: 'black', name: 'Preto', group: 'basica' }, { id: 'white', name: 'Branco', group: 'basica' }, { id: 'blur', name: 'Desfoque', group: 'basica' }, { id: 'flash', name: 'Clarão', group: 'basica' },
   { id: 'slideL', name: 'Empurrar ←', group: 'mov' }, { id: 'slideR', name: 'Empurrar →', group: 'mov' }, { id: 'slideU', name: 'Empurrar ↑', group: 'mov' }, { id: 'slideD', name: 'Empurrar ↓', group: 'mov' }, { id: 'whip', name: 'Chicote', group: 'mov' }, { id: 'zoom', name: 'Zoom', group: 'mov' }, { id: 'spin', name: 'Giro', group: 'mov' }, { id: 'shake', name: 'Tremida', group: 'mov' },
   { id: 'wipe', name: 'Cortina', group: 'forma' }, { id: 'diag', name: 'Diagonal', group: 'forma' }, { id: 'doors', name: 'Portas', group: 'forma' }, { id: 'clock', name: 'Relógio', group: 'forma' }, { id: 'circle', name: 'Círculo', group: 'forma' }, { id: 'diamond', name: 'Losango', group: 'forma' }, { id: 'heart', name: 'Coração', group: 'forma' }, { id: 'blinds', name: 'Persiana', group: 'forma' },
-  { id: 'glitch', name: 'Glitch', group: 'estilo' }, { id: 'pixel', name: 'Pixels', group: 'estilo' }, { id: 'ripple', name: 'Ondulação', group: 'estilo' }, { id: 'leak', name: 'Luz de filme', group: 'estilo' }, { id: 'burn', name: 'Queimar', group: 'estilo' },
+  { id: 'glitch', name: 'Glitch', group: 'digital' }, { id: 'pixel', name: 'Pixels', group: 'digital' }, { id: 'ripple', name: 'Ondulação', group: 'org' }, { id: 'leak', name: 'Luz de filme', group: 'luz' }, { id: 'burn', name: 'Queimar', group: 'org' },
+  ...TR,
 ]
 export const BLENDS = [['normal', 'Normal'], ['multiply', 'Multiplicar'], ['screen', 'Clarear'], ['overlay', 'Sobrepor'], ['add', 'Somar'], ['darken', 'Escurecer'], ['lighten', 'Iluminar'], ['difference', 'Diferença'], ['softlight', 'Luz suave']] as const
 export const ANIMS_INOUT = [['none', 'Nenhuma'], ['fade', 'Surgir'], ['up', 'De baixo'], ['down', 'De cima'], ['left', 'Da direita'], ['right', 'Da esquerda'], ['zoom', 'Crescer'], ['shrink', 'Encolher'], ['pop', 'Pular'], ['spin', 'Girar'], ['type', 'Digitar']] as const

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
 import { Captions, Check, CircleStop, FolderOpen, LayoutTemplate, Mic, Share2, Upload, X } from 'lucide-react'
-import { EFFECTS } from '../engine/looks'
 import * as T from '../core/timeline'
 import { newClip } from '../core/factory'
 import { LANGS, MODELS } from '../ai/captions'
@@ -12,6 +11,7 @@ import { clock, commit, dropToast, player, runJob, st, useStore } from './store'
 import * as A from './actions'
 import { About, Keys, Prefs } from './About'
 import { Side } from './Side'
+import { FxSheet } from './Gallery'
 import { ArtSheet, SaveTemplate, SoundSheet } from './Create'
 import { setPrefs, usePrefs } from './prefs'
 import { Chips, Color, Modal, Row, Seg, Slider, time, Toggle } from './widgets'
@@ -19,7 +19,7 @@ import { Chips, Color, Modal, Row, Seg, Slider, time, Toggle } from './widgets'
 const close = () => st().set({ sheet: null })
 export function Sheets() {
   const s = useStore(x => x.sheet)
-  return s === 'effect' ? <Modal title="Adicionar efeito" onClose={close}><p className="hint">O efeito age sobre tudo o que está abaixo dele, pelo tempo que durar na linha do tempo.</p><div className="grid">{EFFECTS.map(e => <button key={e.id} onClick={() => A.addEffect(e.id, e.name, !!e.region)}>{e.name}</button>)}</div></Modal>
+  return s === 'effect' ? <FxSheet close={close} />
     : s === 'art' ? <ArtSheet close={close} /> : s === 'sounds' ? <SoundSheet close={close} /> : s === 'template' ? <SaveTemplate p={st().project!} close={close} /> : s === 'record' ? <Record /> : s === 'captions' ? <CaptionDialog /> : s === 'settings' ? <Settings /> : s === 'export' ? <Export /> : s === 'keys' ? <Keys close={close} /> : s === 'prefs' ? <Prefs close={close} /> : s === 'about' ? <About close={close} /> : s === 'side' ? <Modal title="Projeto" onClose={close} wide><Side close={close} /></Modal> : null
 }
 

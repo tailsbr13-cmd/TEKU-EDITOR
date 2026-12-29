@@ -41,7 +41,7 @@ O logotipo oficial é `brand/logo-oficial.png`. `python3 scripts/icons.py` gera 
 | `brand` | Logotipo oficial |
 | `tests` | Testes unitários e ponta a ponta |
 
-A prévia e a exportação usam o mesmo compositor e o mesmo mixer. Para criar um filtro, efeito ou transição: acrescente o item em `src/engine/looks.ts` e a implementação em `src/engine/shaders.ts`.
+A prévia e a exportação usam o mesmo compositor e o mesmo mixer. Para criar um efeito, acrescente um item em `src/engine/fx.ts`; para uma transição, em `src/engine/trans.ts`. Cada um traz nome, categoria e fórmula, e aparece sozinho na biblioteca. Confira o visual com `node scripts/mostruario.mjs fx` ou `tr`. Filtros ficam em `src/engine/looks.ts`.
 
 ## Testes
 

@@ -9,6 +9,19 @@ export async function openInput(a: Asset): Promise<Input> {
   const source = onDesktop ? new UrlSource(desktopUrl(a.storage, a.path!)) : new BlobSource(await openMedia(a.path!))
   return new Input({ source, formats: ALL_FORMATS })
 }
+/**
+ * Trilha de vídeo com a cor igual à da prévia. Sem marcação de cor no arquivo, o player do sistema trata vídeo com menos
+ * de 720 linhas como SD (BT.601), e o decodificador da exportação supunha HD: o mesmo verde saía mais escuro no arquivo.
+ */
+export async function videoTrack(input: Input) {
+  const v = await input.getPrimaryVideoTrack(); if (!v) return v
+  const get = v.getDecoderConfig.bind(v); let c: Awaited<ReturnType<typeof get>> | undefined
+  v.getDecoderConfig = async () => {
+    if (c === undefined) { c = await get(); if (c && !c.colorSpace?.matrix && (c.codedHeight ?? 720) < 720) c = { ...c, colorSpace: { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange: c.colorSpace?.fullRange ?? false } } }
+    return c
+  }
+  return v
+}
 export async function assetBlob(a: Asset): Promise<Blob> {
   return onDesktop ? (await fetch(desktopUrl(a.storage, a.path!))).blob() : openMedia(a.path!)
 }
@@ -139,7 +152,7 @@ async function buildDerived(a: Asset, partial: (v: Visuals) => void): Promise<De
   }
   const input = await openInput(a)
   try {
-    const v = a.kind === 'video' ? await input.getPrimaryVideoTrack() : null
+    const v = a.kind === 'video' ? await videoTrack(input) : null
     if (v && await v.canDecode()) {
       d.tw = Math.min(192, Math.max(8, Math.round(th * a.w / a.h)))
       d.n = Math.min(Math.floor(8000 / d.tw), 90, Math.max(1, Math.ceil(a.dur)))

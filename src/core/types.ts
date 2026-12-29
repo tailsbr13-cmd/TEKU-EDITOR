@@ -70,7 +70,7 @@ export interface Clip {
   /** em modelos: posição desta mídia na ordem de troca (o clipe fica sem arquivo até alguém usar o modelo) */
   slot?: number
   text?: string; style?: TextStyle; words?: Word[]; caption?: boolean
-  effect?: { id: string; amount: number; speed: number; region: boolean; w: number; h: number; feather: number; round: boolean; /** instantes (relativos ao clipe) em que o efeito dispara */ beats?: number[] }
+  effect?: { id: string; amount: number; speed: number; region: boolean; w: number; h: number; feather: number; round: boolean; /** instantes (relativos ao clipe) em que o efeito dispara */ beats?: number[]; /** cores e ajuste próprios de alguns efeitos; sem eles vale o padrão */ c1?: string; c2?: string; v?: number }
 }
 
 export interface Asset {

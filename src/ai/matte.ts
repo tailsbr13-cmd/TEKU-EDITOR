@@ -2,7 +2,7 @@ import { CanvasSink } from 'mediabunny'
 import type { Asset } from '../core/types'
 import { uid } from '../core/factory'
 import { looksLikePerson, MatteWriter, Steady } from '../engine/matte'
-import { loadImage, openInput } from '../media/assets'
+import { loadImage, openInput, videoTrack } from '../media/assets'
 import { saveMedia } from '../media/platform'
 import type { Kind } from './matte.worker'
 
@@ -28,7 +28,7 @@ export interface MatteOpts { kind: Kind | 'auto'; best: boolean }
 export async function removeBackground(a: Asset, from: number, to: number, o: MatteOpts, on: (step: string, k: number) => void, signal: AbortSignal): Promise<Asset> {
   const input = a.kind === 'video' ? await openInput(a) : null, nets = [new Net()], off = () => nets.forEach(n => n.close()); signal.addEventListener('abort', off)
   try {
-    const v = input && await input.getPrimaryVideoTrack(); if (input && (!v || !(await v.canDecode()))) throw new Error('Este aparelho não consegue ler os quadros deste vídeo.')
+    const v = input && await videoTrack(input); if (input && (!v || !(await v.canDecode()))) throw new Error('Este aparelho não consegue ler os quadros deste vídeo.')
     const still = a.kind === 'image' ? await loadImage(a) : null
     const read = (c: CanvasImageSource, w: number, h: number, t: number): Shot => { const q = new OffscreenCanvas(w, h).getContext('2d', { willReadFrequently: true })!; q.imageSmoothingQuality = 'high'; q.drawImage(c, 0, 0, w, h); return { px: q.getImageData(0, 0, w, h).data.buffer as ArrayBuffer, w, h, t } }
     const shot = async (t: number, w: number, h: number) => { if (still) return read(still, w, h, 0); const f = await new CanvasSink(v!, { width: w, height: h, fit: 'fill' }).getCanvas(Math.max(await v!.getFirstTimestamp(), t) + 1e-4); if (!f) throw new Error('Não foi possível ler o vídeo.'); return read(f.canvas, w, h, f.timestamp) }

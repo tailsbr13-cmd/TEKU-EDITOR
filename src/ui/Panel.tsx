@@ -11,6 +11,8 @@ import { ANIMS_INOUT, ANIMS_LOOP, BLENDS, EFFECTS, FILTERS } from '../engine/loo
 import { ACCEPT } from '../media/assets'
 import { clock, commit, player, st, useStore } from './store'
 import * as A from './actions'
+import { fxDef } from '../engine/fx'
+import { FLASH, FxGrid } from './Gallery'
 import { TransPicker } from './TransPicker'
 import { Group, Scenes, Silence, Voice } from './Smart'
 import { CurvesEd, LutEd, MaskEd, MyLooks } from './ColorTools'
@@ -202,11 +204,16 @@ function Anims({ c }: { c: Clip }) {
   return <><Seg value={w} options={[['animIn', 'Entrada'], ['animLoop', 'Contínua'], ['animOut', 'Saída']]} onChange={setW} /><Chips items={loop ? ANIMS_LOOP : ANIMS_INOUT.filter(x => c.type === 'text' || x[0] !== 'type')} value={a.id} onPick={id => { edit(x => { x[w].id = id }); play() }} />{a.id !== 'none' && <Slider label={loop ? 'Ciclo' : 'Duração'} value={a.dur} def={loop ? 1 : 0.5} min={0.1} max={loop ? 6 : Math.min(5, c.dur)} step={0.05} fmt={v => v.toFixed(1)} onChange={v => edit(x => { x[w].dur = v }, 'ad')} />}</>
 }
 function Effect({ c }: { c: Clip }) {
-  const e = c.effect!, set = (f: (x: NonNullable<Clip['effect']>) => void, k = '') => edit(x => f(x.effect!), k)
-  return <><Slider label="Intensidade" value={e.amount} def={0.6} min={0} max={1} onChange={v => set(x => { x.amount = v }, 'ea')} />{!['mosaic', 'blur', 'mirror', 'vignette', 'edges', 'poster', 'negative'].includes(e.id) && <Slider label="Velocidade" value={e.speed} def={1} min={0.1} max={4} step={0.05} fmt={v => v.toFixed(2)} onChange={v => set(x => { x.speed = v }, 'es')} />}
+  const e = c.effect!, d = fxDef(e.id), set = (f: (x: NonNullable<Clip['effect']>) => void, k = '') => edit(x => f(x.effect!), k), n = d?.knob
+  const timeless = d ? d.still || d.hist === 'rastro' || ['aproxima', 'vertigem'].includes(d.id) : ['mosaic', 'blur', 'mirror', 'vignette', 'edges', 'poster', 'negative'].includes(e.id)
+  return <><Slider label="Intensidade" value={e.amount} def={0.6} min={0} max={1} onChange={v => set(x => { x.amount = v }, 'ea')} />{!timeless && <Slider label="Velocidade" value={e.speed} def={1} min={0.1} max={4} step={0.05} fmt={v => v.toFixed(2)} onChange={v => set(x => { x.speed = v }, 'es')} />}
+    {n && <Slider label={n.name} value={e.v ?? n.def} def={n.def} min={n.min} max={n.max} step={n.step ?? 0.01} fmt={n.step ? v => String(Math.round(v)) : undefined} onChange={v => set(x => { x.v = v }, 'ek')} />}
+    {d?.colors?.map((q, i) => q && <Color key={i} label={d.colors!.length > 1 ? `Cor ${i + 1}` : 'Cor'} value={(i ? e.c2 : e.c1) ?? q} onChange={v => set(x => { if (i) x.c2 = v; else x.c1 = v }, 'ec' + i)} />)}
+    {d?.hist && <p className="hint">Este efeito aparece com o vídeo tocando e na exportação. Parado, mostra o quadro normal.</p>}
+    {EFFECTS.find(x => x.id === e.id)?.flash && <p className="hint">{FLASH}</p>}
     <Row label="Área"><Seg value={e.region ? 1 : 0} options={[[0, 'Tela toda'], [1, 'Só uma parte']]} onChange={v => set(x => { x.region = !!v })} /></Row>
     {e.region && <><Row label="Forma"><Seg value={e.round ? 1 : 0} options={[[0, 'Retângulo'], [1, 'Oval']]} onChange={v => set(x => { x.round = !!v })} /></Row><Slider label="Largura" value={e.w} def={0.4} min={0.03} max={1.5} onChange={v => set(x => { x.w = v }, 'ew')} /><Slider label="Altura" value={e.h} def={0.4} min={0.03} max={1.5} onChange={v => set(x => { x.h = v }, 'eh')} /><Slider label="Borda suave" value={e.feather} def={0.05} min={0} max={1} onChange={v => set(x => { x.feather = v }, 'ef')} /></>}
-    <h3>Trocar efeito</h3><Chips items={EFFECTS.map(x => [x.id, x.name] as const)} value={e.id} onPick={id => edit(x => { x.effect!.id = id; x.name = EFFECTS.find(q => q.id === id)!.name })} /></>
+    <h3>Trocar efeito</h3><FxGrid c={c} onPick={x => edit(y => { const q = y.effect!; q.id = x.id; delete q.c1; delete q.c2; delete q.v; y.name = x.name })} /></>
 }
 function TextEdit({ c }: { c: Clip }) {
   const p = useStore(s => s.project)!, caps = c.caption ? T.trackClips(p, c.trackId) : [], i = caps.findIndex(x => x.id === c.id)

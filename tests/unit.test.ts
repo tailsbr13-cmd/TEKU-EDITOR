@@ -169,3 +169,21 @@ describe('sons próprios', () => {
   it.each(SOUNDS.map(s => [s.id]))('%s é limpo e audível', id => { const [l, r] = renderSound(id); let pk = 0, q = 0, dc = 0; for (let i = 0; i < l.length; i++) { expect(Number.isFinite(l[i])).toBe(true); pk = Math.max(pk, Math.abs(l[i]), Math.abs(r[i])); q += l[i] ** 2; dc += l[i] } expect(pk).toBeCloseTo(.8, 2); expect(Math.sqrt(q / l.length)).toBeGreaterThan(.01); expect(Math.abs(dc / l.length)).toBeLessThan(.03); expect(Math.abs(l.at(-1)!)).toBeLessThan(.05) })
   it.each(TRACKS.map(t => [t.id, t] as const))('trilha %s tem a batida onde diz', async (id, t) => { const [l, r] = await renderTrack(id), o = new Onsets(); let pk = 0; for (let i = 0; i + 480 <= l.length; i += 480) o.push(l.slice(i, i + 480), r.slice(i, i + 480)); for (const x of l) pk = Math.max(pk, Math.abs(x)); expect(pk).toBeLessThanOrEqual(.83); const b = findBeats(o); expect(b, 'sem batida').toBeTruthy(); const P = 60 / t.bpm, k = b!.bpm / t.bpm; expect([.5, 1, 2].some(x => Math.abs(k - x) < .01), 'achou ' + b!.bpm).toBe(true); const e = b!.times.map(x => { const y = x / (P / 2); return Math.abs(y - Math.round(y)) * P / 2 }); expect(e.sort((a, z) => a - z)[e.length >> 1]).toBeLessThan(.015); expect(trackBeats(t).times.length).toBe(t.bars * 4) }, 30000)
 })
+import { EFFECTS, FX_GROUPS, HOT_FX, HOT_TR, TRANS_GROUPS, TRANSITIONS } from '../src/engine/looks'
+import { onBeat } from '../src/engine/compositor'
+import { fxDef } from '../src/engine/fx'
+describe('biblioteca de efeitos e transições', () => {
+  it.each([['efeitos', EFFECTS, FX_GROUPS, HOT_FX], ['transições', TRANSITIONS, TRANS_GROUPS, HOT_TR]] as const)('%s: sem repetição, todos com categoria', (_, all, groups, hot) => {
+    const g = groups.map(x => x[0] as string); expect(new Set(all.map(x => x.id)).size).toBe(all.length); expect(new Set(all.map(x => x.name)).size).toBe(all.length)
+    expect(all.filter(x => !g.includes(x.group)).map(x => x.id)).toEqual([]); expect(g.filter(k => !all.some(x => x.group === k))).toEqual([]); expect(hot.filter(h => !all.some(x => x.id === h))).toEqual([]); expect(new Set(hot).size).toBe(hot.length)
+  })
+  it('todo efeito e transição da 1.5 continua existindo', () => {
+    for (const id of ['mosaic', 'blur', 'zoomblur', 'glitch', 'rgb', 'shake', 'pulse', 'vhs', 'grain', 'wave', 'mirror', 'flash', 'leak', 'vignette', 'edges', 'poster', 'negative']) expect(EFFECTS.some(e => e.id === id), id).toBe(true)
+    for (const id of ['fade', 'black', 'white', 'slideL', 'slideR', 'slideU', 'slideD', 'wipe', 'clock', 'circle', 'zoom', 'spin', 'blur', 'pixel', 'glitch', 'blinds', 'flash', 'whip', 'shake', 'diag', 'doors', 'diamond', 'heart', 'ripple', 'leak', 'burn']) expect(TRANSITIONS.some(e => e.id === id), id).toBe(true)
+  })
+  it('na batida, efeito com ciclo próprio começa junto com ela e não repete', () => {
+    const e = { id: 'soco', amount: 1, speed: 1, region: false, w: 1, h: 1, feather: 0, round: false, beats: [1, 2] }, f = fxDef('soco')!
+    expect(onBeat(e, 1, f)[1]).toBeCloseTo(0); expect(onBeat(e, 1.2, f)[1] * f.cyc!).toBeCloseTo(.5); expect(onBeat(e, 1.9, f)[0]).toBe(0)
+  })
+  it('nada pisca mais de 3 vezes por segundo na velocidade normal', () => { expect(EFFECTS.filter(e => e.flash).map(e => fxDef(e.id)?.cyc ?? 3).every(c => c <= 3)).toBe(true) })
+})

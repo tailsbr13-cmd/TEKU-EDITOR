@@ -6,8 +6,8 @@ export type Theme = 'escuro' | 'claro'
 export type Quality = 'auto' | 'alta' | 'media' | 'baixa'
 export interface MyLook { id: string; name: string; adj: Adjust; curves?: Curves; filter: { id: string; amount: number } }
 export interface MyExport { name: string; s: ExportSettings }
-interface Data { theme: Theme; scale: number; panelW: number; libW: number; lib: boolean; tlH: number; side: 'direita' | 'esquerda'; quality: Quality; keys: Record<string, string>; looks: MyLook[]; exports: MyExport[]; fonts: string[]; /** ferramentas fixadas no topo */ favs: string[]; /** dicas já vistas */ seen: string[]; tips: boolean }
-export const DEFAULTS: Data = { theme: 'escuro', scale: 1, panelW: 316, libW: 232, lib: true, tlH: 0.38, side: 'direita', quality: 'auto', keys: {}, looks: [], exports: [], fonts: [], favs: [], seen: [], tips: true }
+interface Data { theme: Theme; scale: number; panelW: number; libW: number; lib: boolean; tlH: number; side: 'direita' | 'esquerda'; quality: Quality; keys: Record<string, string>; looks: MyLook[]; exports: MyExport[]; fonts: string[]; /** ferramentas fixadas no topo */ favs: string[]; /** efeitos e transições favoritos */ favFx: string[]; favTr: string[]; /** dicas já vistas */ seen: string[]; tips: boolean }
+export const DEFAULTS: Data = { theme: 'escuro', scale: 1, panelW: 316, libW: 232, lib: true, tlH: 0.38, side: 'direita', quality: 'auto', keys: {}, looks: [], exports: [], fonts: [], favs: [], favFx: [], favTr: [], seen: [], tips: true }
 const KEY = 'teku-preferencias'
 function read(): Data { try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') } } catch { return { ...DEFAULTS } } }
 export const usePrefs = create<Data>(() => read())

@@ -42,6 +42,13 @@ export class Player {
     this.prov.sync(p, t, this.playing)
     try { this.comp.render(p, t, this.prov) } catch (e) { console.error(e) }
   }
+  /** Cópia pequena do quadro atual, na proporção do projeto. `hide` tira um clipe da cena (o efeito que está sendo trocado). */
+  still(short: number, hide?: string): OffscreenCanvas | null {
+    const p = this.getProject(); if (!p || !this.comp || !projectDur(p)) return null
+    const cv = this.comp.canvas, t = Math.min(this.time, Math.max(0, projectDur(p) - 0.5 / p.fps)), k = short / Math.min(p.w, p.h), o = new OffscreenCanvas(Math.max(2, Math.round(p.w * k)), Math.max(2, Math.round(p.h * k)))
+    try { this.comp.render(hide ? { ...p, clips: p.clips.filter(c => c.id !== hide) } : p, t, this.prov); o.getContext('2d')!.drawImage(cv as HTMLCanvasElement, 0, 0, o.width, o.height) } catch (e) { console.error(e); return null }
+    if (hide) this.invalidate(); return o
+  }
   /** Garante que a prévia do instante atual está pronta (usado em capturas). */
   async settle(ms = 4000) {
     const end = performance.now() + ms, p = this.getProject()

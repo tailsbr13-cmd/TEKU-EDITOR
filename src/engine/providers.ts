@@ -1,7 +1,7 @@
 import { CanvasSink, type Input, type WrappedCanvas } from 'mediabunny'
 import type { Asset, Clip, Project } from '../core/types'
 import { end, getAsset, sourceTime, speedAt } from '../core/timeline'
-import { assetUrl, loadImage, openInput } from '../media/assets'
+import { assetUrl, loadImage, openInput, videoTrack } from '../media/assets'
 import { mattes } from './matte'
 import { baseSize, type Frame, type FrameProvider } from './compositor'
 
@@ -33,7 +33,7 @@ class SeekDecoder {
   private async run() {
     if (this.busy) return; this.busy = true
     try {
-      if (!this.sink) { this.input = await openInput(this.a); this.sink = new CanvasSink((await this.input.getPrimaryVideoTrack())!, { poolSize: 2, ...(this.a.w > 1280 ? { width: 1280 } : {}) }) }
+      if (!this.sink) { this.input = await openInput(this.a); this.sink = new CanvasSink((await videoTrack(this.input))!, { poolSize: 2, ...(this.a.w > 1280 ? { width: 1280 } : {}) }) }
       for (let t = -1; t !== this.want;) { t = this.want; const f = await this.sink.getCanvas(t); if (f && f.timestamp !== this.last?.timestamp) { this.last = f; this.key = ++serial; this.changed() } }
     } catch (e) { console.warn('decodificador reserva', e) } finally { this.busy = false }
   }
@@ -122,7 +122,7 @@ export class ExportProvider implements FrameProvider {
   private cur = new Map<string, Frame>(); private images = new ImageCache(12)
   constructor(private p: Project, private times: number[], private W: number, private H: number) {}
   private async open(c: Clip, a: Asset) {
-    const input = await openInput(a), v = await input.getPrimaryVideoTrack()
+    const input = await openInput(a), v = await videoTrack(input)
     if (!v || !(await v.canDecode())) {
       input.dispose()
       const el = document.createElement('video'); el.muted = true; el.preload = 'auto'; el.src = await assetUrl(a)

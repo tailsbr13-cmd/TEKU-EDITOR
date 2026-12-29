@@ -1,6 +1,6 @@
 # TEKU EDITOR: auditoria, mercado e plano
 
-Atualizado em 27/12/2026, versão 1.5.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
+Atualizado em 27/12/2026, versão 1.6.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
 
 ## 1. Auditoria da versão 1.0
 
@@ -82,11 +82,12 @@ Fontes: [Premiere no Android](https://thenextweb.com/news/adobe-premieres-free-m
 4. ✅ **Ritmo (1.4).** Batida da música, cortes encaixados, montagem por número de batidas, efeitos que disparam na batida, marcadores, curva de velocidade com 6 formas prontas e velocidade na batida.
 5. ✅ **Pronto para usar (1.4 e 1.5).** 87 fontes livres; 8 modelos prontos e modelos do usuário, com troca de textos e mídias; 63 figurinhas e formas próprias com cor e texto editáveis; 35 efeitos sonoros e 5 trilhas criados por cálculo.
 6. ✅ **Uso mais simples (1.5).** Busca de ferramentas por nome ou por uso, favoritas no topo, dicas de uma só vez, projeto de exemplo e botões de corte maiores no celular.
-7. ⬜ **Seguir objeto e enquadrar sozinho.** Texto, figurinha ou desfoque que acompanha um objeto; vídeo deitado vira vertical sem perder a pessoa.
-8. ⬜ **Edição leve em 4K.** Cópias leves para editar, originais na exportação. Medido na 1.4: pular em um 4K levou de 1 a 1,5 s sem placa de vídeo.
-9. ⬜ **Movimento profissional.** Curvas livres entre keyframes e desfoque de movimento.
-10. ⬜ **Depois.** Voz a partir de texto, separar voz e música, estabilizar, várias câmeras, escolher com um toque o objeto a recortar.
-11. ⬜ **Instalação segura e Google Play. Por decisão do dono do projeto, fica por último,** com o aplicativo terminado. Inclui chave de assinatura própria (hoje é uma chave de teste pública), página de download e cadastro de desenvolvedor verificado, que o Google passa a exigir de todos os aplicativos em 2027. Trocar a chave obriga a reinstalar: avisar os usuários para exportar os projetos em `.teku` antes.
+7. ✅ **Biblioteca de efeitos e transições (1.6).** 109 efeitos em 10 categorias e 90 transições em 7, com busca, favoritos, "Em alta" e prévia sobre o próprio vídeo.
+8. ⬜ **Seguir objeto e enquadrar sozinho.** Texto, figurinha ou desfoque que acompanha um objeto; vídeo deitado vira vertical sem perder a pessoa.
+9. ⬜ **Edição leve em 4K.** Cópias leves para editar, originais na exportação. Medido na 1.4: pular em um 4K levou de 1 a 1,5 s sem placa de vídeo.
+10. ⬜ **Movimento profissional.** Curvas livres entre keyframes e desfoque de movimento.
+11. ⬜ **Depois.** Voz a partir de texto, separar voz e música, estabilizar, várias câmeras, escolher com um toque o objeto a recortar.
+12. ⬜ **Instalação segura e Google Play. Por decisão do dono do projeto, fica por último,** com o aplicativo terminado. Inclui chave de assinatura própria (hoje é uma chave de teste pública), página de download e cadastro de desenvolvedor verificado, que o Google passa a exigir de todos os aplicativos em 2027. Trocar a chave obriga a reinstalar: avisar os usuários para exportar os projetos em `.teku` antes.
 
 **Fora do plano por enquanto:** sincronização na nuvem, porque exige servidor, contas e custo mensal. O arquivo `.teku` cobre a troca entre aparelhos.
 
@@ -116,3 +117,29 @@ Limites: cenas com vários objetos podem confundir o modo Objeto; fios soltos de
 - **Modelo é um projeto com espaços.** `src/core/template.ts` guarda cortes, velocidade, efeitos, textos e sons, e solta as mídias. Vídeo curto demais desacelera até a metade para não sair do ritmo; se ainda faltar, o clipe encurta.
 - **As prévias dos modelos são vídeos reais** gerados pelo próprio motor: `node scripts/demos.mjs` depois de mudar `src/ui/ready.ts`.
 - **Nada foi retirado.** As ferramentas continuam na mesma ordem para quem não escolher favoritas.
+
+## Biblioteca de efeitos e transições (1.6)
+
+Pesquisa de 29/12/2026. O que mais se repete nas fontes, e o que os outros cobram:
+
+| Onde é pago ou destaque | O que é | No TEKU |
+|---|---|---|
+| Boris FX Sapphire (US$ 545 por ano) | Brilho, halação, riscos, raios, tremor, pixels escorridos, blocos, prisma, rastros, queima de filme | Brilho suave, Halação, Riscos anamórficos, Raios de luz, Impacto, Pixels escorridos, Blocos quebrados, Prisma, Rastro, Queima de filme |
+| Red Giant Universe (assinatura) | VHS, holograma, filme antigo, retícula, troca de canal, cubo, dobra | VHS, Holograma, Super 8, Quadrinhos, Trocar de canal, Cubo, Sanfona |
+| DaVinci Resolve Studio | Halação, reflexo e desfoque de lente, miniatura, rastro, lápis, dano analógico, visor | Halação, Reflexo de lente, Desfoque de lente, Miniatura, Rastro, Lápis, Sinal ruim, Visor de câmera |
+| CapCut e listas de tendência de 2026 | Zoom e chicote, RGB, clarão, giro, luz vazada, tremor, desfoque | Zoom explosivo, cinco Chicotes, RGB separado, Flash de câmera, Giro veloz, Prisma de luz, Impacto |
+| Pacotes de transição (Envato, Motion Array) | Papel rasgado, vidro canelado, tinta, retícula, TV antiga | Papel rasgado, Vidro canelado, Tinta na água, Bolinhas, Fita VHS, TV desligando |
+
+Fóruns de editores repetem o mesmo conselho: escolher um estilo e usar com moderação. Por isso existe a aba **Em alta** e as clássicas continuam na biblioteca.
+
+Fontes: [Sapphire](https://www.borisfx.com/products/sapphire/), [Universe](https://help.maxon.net/rg/en-us/Content/html/universe-tools-locator.html), [Resolve: grátis e Studio](https://beginnersapproach.com/davinci-resolve-effects/), [transições do CapCut em 2026](https://www.capcut.com/help/capcut-transitions), [tendências](https://capsapk.com/trending-capcut-transitions-2026/), [efeitos de 2026](https://arwriterai.com/en/blog/best-capcut-effects-transitions-boost-views-2026/), [Motion Array](https://motionarray.com/premiere-pro-templates/transitions/), [Alight Motion](https://alight-studio-refresh.lovable.app/alight-motion-effects-free-presets).
+
+**Decisões técnicas**
+
+- **Tudo é fórmula própria** (`src/engine/fx.ts` e `src/engine/trans.ts`). Nenhuma imagem, vídeo, código ou predefinição de terceiros.
+- **Um programa de placa de vídeo por recurso, compilado só quando entra no projeto.** A biblioteca pode crescer sem pesar em quem não usa. Os 17 efeitos e as 26 transições antigos não foram tocados.
+- **Os cartões usam o mesmo motor da exportação** (`src/engine/sampler.ts`), com tempo máximo por quadro para não travar celulares.
+- **Rastro, Rastro de luz, Fantasma colorido e Quadros travados** guardam o quadro anterior. Só aparecem tocando e no arquivo final.
+- **Luz piscando:** nada passa de 3 piscadas por segundo na velocidade normal, e o painel avisa. Aumentar a velocidade passa desse limite.
+- Para conferir o visual: `node scripts/mostruario.mjs fx` ou `tr`.
+- **Correção de cor na exportação:** vídeos com menos de 720 linhas e sem marcação de cor saíam mais escuros no verde do que na prévia. Corrigido em `videoTrack` (`src/media/assets.ts`) e testado.

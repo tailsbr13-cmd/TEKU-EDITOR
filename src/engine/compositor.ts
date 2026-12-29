@@ -5,6 +5,8 @@ import { rasterText } from './text'
 import { curveTable, luts } from './color'
 import { mattes } from './matte'
 import * as SH from './shaders'
+import { BRIGHT, fxDef, fxShader, type Fx } from './fx'
+import { trDef, trShader } from './trans'
 
 export interface Frame { source: TexImageSource; w: number; h: number; key: unknown; mip?: boolean; /** segundo do arquivo original deste quadro */ t?: number }
 export interface FrameProvider { frame(c: Clip, srcTime: number): Frame | null }
@@ -32,7 +34,7 @@ export class Compositor {
     this.gl = gl
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true })
-    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.fbos.clear(); this.texs.clear(); this.aux.clear(); this.init() })
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.fbos.clear(); this.texs.clear(); this.aux.clear(); this.pend.clear(); this.broken.clear(); this.hist.clear(); this.warmed = null; this.init() })
     this.init()
   }
   private init() {
@@ -42,21 +44,42 @@ export class Compositor {
     gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0)
     gl.disable(gl.DEPTH_TEST); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1)
   }
+  /** Começa a compilar sem esperar; quem chama `prog` depois só espera o que faltar. */
+  private begin(name: string, frag: string) {
+    let b = this.pend.get(name); const gl = this.gl
+    if (!b) {
+      const p = gl.createProgram()!, sh = ([[gl.VERTEX_SHADER, SH.VERT], [gl.FRAGMENT_SHADER, frag]] as const).map(([t, s]) => { const x = gl.createShader(t)!; gl.shaderSource(x, s); gl.compileShader(x); gl.attachShader(p, x); return x })
+      gl.bindAttribLocation(p, 0, 'p'); gl.linkProgram(p); this.pend.set(name, (b = { p, sh }))
+    }
+    return b
+  }
   private prog(name: string, frag: string): Prog {
     let p = this.progs.get(name); const gl = this.gl
     if (!p) {
-      const pr = gl.createProgram()!
-      for (const [t, s] of [[gl.VERTEX_SHADER, SH.VERT], [gl.FRAGMENT_SHADER, frag]] as const) {
-        const sh = gl.createShader(t)!; gl.shaderSource(sh, s); gl.compileShader(sh)
-        if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS) && !gl.isContextLost()) throw new Error(`Shader ${name}: ${gl.getShaderInfoLog(sh)}`)
-        gl.attachShader(pr, sh)
-      }
-      gl.bindAttribLocation(pr, 0, 'p'); gl.linkProgram(pr)
+      const { p: pr, sh } = this.begin(name, frag); this.pend.delete(name)
+      if (!gl.getProgramParameter(pr, gl.LINK_STATUS) && !gl.isContextLost()) throw new Error(`Shader ${name}: ${sh.map(x => gl.getShaderInfoLog(x)).join('') || gl.getProgramInfoLog(pr)}`)
+      sh.forEach(x => gl.deleteShader(x))
       const u: Prog['u'] = {}
       for (let i = 0, n = gl.getProgramParameter(pr, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(pr, i)!; u[a.name] = gl.getUniformLocation(pr, a.name)! }
       this.progs.set(name, (p = { p: pr, u }))
     }
     gl.useProgram(p.p); return p
+  }
+  private pend = new Map<string, { p: WebGLProgram; sh: WebGLShader[] }>(); private broken = new Set<string>(); private warmed: Project | null = null
+  /** Prepara os efeitos e as transições do projeto assim que entram nele, para a reprodução não engasgar na primeira vez. */
+  private warm(p: Project) {
+    if (this.warmed === p) return; let n = 0
+    for (const c of p.clips) {
+      const f = c.effect && fxDef(c.effect.id), t = c.trans && trDef(c.trans.type)
+      const l: [string, () => string][] = []; if (f) l.push(['fx:' + f.id, () => fxShader(SH.HEAD, f)]); if (t) l.push(['tr:' + t.id, () => trShader(SH.HEAD, t)])
+      for (const [k, s] of l) if (!this.progs.has(k) && !this.pend.has(k) && !this.broken.has(k)) { if (++n > 4) return; this.begin(k, s()) }
+    }
+    this.warmed = p
+  }
+  /** Programa de um recurso da biblioteca. Se a placa de vídeo recusar, o recurso é ignorado e o resto do vídeo segue. */
+  private lib(name: string, make: () => string): Prog | null {
+    if (this.broken.has(name)) return null
+    try { return this.prog(name, make()) } catch (e) { this.broken.add(name); console.error(e); return null }
   }
   private fbo(name: string, w: number, h: number): Fbo {
     w = Math.max(1, Math.min(this.maxTex, Math.round(w))); h = Math.max(1, Math.min(this.maxTex, Math.round(h)))
@@ -118,8 +141,8 @@ export class Compositor {
     const pr = this.prog('copy', SH.COPY); this.bind(0, src, pr.u.t); gl.uniform1f(pr.u.uFlip, flip); this.quad(pr, w, h)
   }
   /** Desfoque gaussiano separável feito em resolução reduzida. */
-  private blur(src: WebGLTexture, w: number, h: number, radius: number, slot: string): WebGLTexture {
-    const s = Math.max(1, radius / 5), a = this.fbo(slot + 'a', w / s, h / s), b = this.fbo(slot + 'b', w / s, h / s), gl = this.gl
+  private blur(src: WebGLTexture, w: number, h: number, radius: number, slot: string, min = 1): WebGLTexture {
+    const s = Math.max(min, radius / 5), a = this.fbo(slot + 'a', w / s, h / s), b = this.fbo(slot + 'b', w / s, h / s), gl = this.gl
     const step = radius / s / 5
     this.copy(src, a, a.w, a.h)
     for (let i = 0; i < 2; i++) for (const [from, to, dx, dy] of [[a, b, step / a.w, 0], [b, a, 0, step / a.h]] as const) {
@@ -205,18 +228,50 @@ export class Compositor {
   private effect(c: Clip, t: number, acc: Fbo, W: number, H: number) {
     const gl = this.gl, e = c.effect!, lt = t - c.start, an = animAt(c, lt), tf: Transform = transformAt(c, lt)
     const src = this.fbo('fxsrc', W, H); this.copy(acc.tex, src, W, H)
+    const def = fxDef(e.id); if (def) return this.libFx(def, c, t, src, acc, W, H, an, tf)
     const bl = e.id === 'blur' ? this.blur(src.tex, W, H, e.amount * e.amount * 0.07 * Math.min(W, H) + 1, 'fx') : src.tex
     this.target(acc, W, H); const pr = this.prog('effect', SH.EFFECT), u = pr.u
     this.bind(0, src.tex, u.t); this.bind(1, bl, u.bl)
     gl.uniform1i(u.ty, SH.fxIndex(e.id)); const [k, T] = onBeat(e, lt); gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.ar, W / H); gl.uniform2f(u.px, 1 / W, 1 / H)
+    this.region(u, c, an, tf)
+    this.quad(pr, W, H)
+  }
+
+  /** Quadros anteriores dos efeitos de rastro. `ta` é o quadro que serve de passado, `tb` o último desenhado. */
+  private hist = new Map<string, { ta: number; tb: number; flip: boolean; used: number; key: string }>()
+  private libFx(f: Fx, c: Clip, t: number, src: Fbo, acc: Fbo, W: number, H: number, an: ReturnType<typeof animAt>, tf: Transform) {
+    const gl = this.gl, e = c.effect!, lt = t - c.start, m = Math.min(W, H); let [k, T] = onBeat(e, lt, f)
+    if (!this.lib('fx:' + f.id, () => fxShader(SH.HEAD, f))) return
+    let bl = src.tex
+    if (f.blur) {
+      if (f.bright !== undefined) { const b = this.fbo('fxbr', W / 2, H / 2), z = this.prog('bright', BRIGHT(SH.HEAD)); this.target(b, b.w, b.h); gl.disable(gl.BLEND); this.bind(0, src.tex, z.u.t); gl.uniform1f(z.u.th, f.bright); this.quad(z, b.w, b.h); bl = this.blur(b.tex, b.w, b.h, Math.max(0.5, f.blur(k, T) * m / 2), 'fx') }
+      else { const r = f.blur(k, T) * m; bl = this.blur(src.tex, W, H, Math.max(0.5, r), 'fx', r > 3 ? 2 : 1) }
+    }
+    // rastro: o passado só vale se for o quadro logo antes deste; ao pular para outro ponto, começa de novo
+    let h: { ta: number; tb: number; flip: boolean; used: number; key: string } | null = null, hd = 0
+    if (f.hist) {
+      const key = `${W}x${H}${e.id}`; h = this.hist.get(c.id) ?? null; if (!h || h.key !== key) this.hist.set(c.id, (h = { ta: NaN, tb: NaN, flip: false, used: 0, key }))
+      if (!(Math.abs(t - h.tb) <= 1e-6)) { if (t > h.tb && t - h.tb < 0.3) { h.ta = h.tb; h.flip = !h.flip } else h.ta = NaN; h.tb = t }
+      h.used = this.tick; const dt = t - h.ta
+      if (dt > 0) { if (f.hist === 'rastro') hd = Math.pow(0.7 + 0.27 * k, dt * 30); else { const n = 16 - 12 * k, z = (x: number) => Math.floor(Math.max(0, x - c.start) * n * e.speed + 1e-4); hd = z(t) === z(h.ta) ? 1 : 0 } }
+    }
+    const past = h && this.fbo(`h${h.flip ? 0 : 1}${c.id}`, W, H), now = h && this.fbo(`h${h.flip ? 1 : 0}${c.id}`, W, H)
+    this.target(acc, W, H); gl.disable(gl.BLEND); const pr = this.lib('fx:' + f.id, () => '')!, u = pr.u
+    this.bind(0, src.tex, u.t); if (u.bl) this.bind(1, bl, u.bl); if (u.hs) this.bind(2, past!.tex, u.hs)
+    gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.P, Math.min(1, Math.max(0, lt / c.dur))); gl.uniform1f(u.ar, W / H); gl.uniform1f(u.V, e.v ?? f.knob?.def ?? 0); gl.uniform1f(u.hd, hd); gl.uniform2f(u.px, 1 / W, 1 / H)
+    if (u.c1) gl.uniform3fv(u.c1, rgb(e.c1 ?? f.colors?.[0] ?? '#ffffff')); if (u.c2) gl.uniform3fv(u.c2, rgb(e.c2 ?? f.colors?.[1] ?? '#ffffff'))
+    this.region(u, c, an, tf); this.quad(pr, W, H)
+    if (now) this.copy(acc.tex, now, W, H)
+  }
+  private region(u: Prog['u'], c: Clip, an: ReturnType<typeof animAt>, tf: Transform) {
+    const gl = this.gl, e = c.effect!
     gl.uniform1i(u.uReg, e.region ? 1 : 0); gl.uniform4f(u.uBox, 0.5 + tf.x + an.dx, 0.5 + tf.y + an.dy, e.w * tf.scale * an.s, e.h * tf.scale * an.s)
     gl.uniform1f(u.uRot, -(tf.rotation + an.r) * Math.PI / 180); gl.uniform1f(u.uFeather, e.feather); gl.uniform1i(u.uRound, e.round ? 1 : 0); gl.uniform1f(u.uOp, tf.opacity * an.a)
-    this.quad(pr, W, H)
   }
 
   render(p: Project, t: number, fp: FrameProvider) {
     if (this.lost || this.gl.isContextLost()) return
-    const W = this.canvas.width, H = this.canvas.height, gl = this.gl; this.tick++
+    const W = this.canvas.width, H = this.canvas.height, gl = this.gl; this.tick++; this.warm(p)
     const acc = this.fbo('acc', W, H); this.clear(acc, p.bg.color)
     const on = (c: Clip) => t >= c.start - 1e-6 && t < end(c) - 1e-6
     p.tracks.forEach((tr, i) => {
@@ -226,14 +281,15 @@ export class Compositor {
         const [x, y] = cs.slice(-2), A = this.fbo('ta', W, H), B = this.fbo('tb', W, H)
         this.clear(A, p.bg.color); this.layer(p, x, t, A, W, H, fp, true)
         this.clear(B, p.bg.color); this.layer(p, y, t, B, W, H, fp, true)
-        this.target(acc, W, H); const pr = this.prog('trans', SH.TRANS)
-        this.bind(0, A.tex, pr.u.a); this.bind(1, B.tex, pr.u.b); gl.uniform1i(pr.u.ty, SH.transIndex(y.trans!.type)); gl.uniform1f(pr.u.ar, W / H)
+        const td = trDef(y.trans!.type), own = td && this.lib('tr:' + td.id, () => trShader(SH.HEAD, td)), pr = own || this.prog('trans', SH.TRANS)
+        this.target(acc, W, H); gl.disable(gl.BLEND); this.bind(0, A.tex, pr.u.a); this.bind(1, B.tex, pr.u.b); if (!own) gl.uniform1i(pr.u.ty, SH.transIndex(y.trans!.type)); gl.uniform1f(pr.u.ar, W / H)
         gl.uniform1f(pr.u.k, Math.min(1, Math.max(0, (t - y.start) / y.trans!.dur))); this.quad(pr, W, H)
         return
       }
       for (const c of cs) if (c.type === 'effect') this.effect(c, t, acc, W, H); else this.layer(p, c, t, acc, W, H, fp, i === 0)
     })
     this.copy(acc.tex, null, W, H, 1)
+    for (const [id, x] of this.hist) if (this.tick - x.used > 60) { for (const n of ['h0', 'h1']) { const f = this.fbos.get(n + id); if (f) { gl.deleteTexture(f.tex); gl.deleteFramebuffer(f.fb); this.fbos.delete(n + id) } } this.hist.delete(id) }
     for (const [id, x] of this.aux) if (this.tick - x.used > 60) { gl.deleteTexture(x.tex); this.aux.delete(id) }
     for (const [id, x] of this.texs) if (this.tick - x.used > 600) { gl.deleteTexture(x.tex); this.texs.delete(id) }
   }
@@ -241,10 +297,11 @@ export class Compositor {
   dispose() { this.gl.getExtension('WEBGL_lose_context')?.loseContext(); this.lost = true }
 }
 /** Efeito preso à batida: dispara em cada uma e some em seguida. Sem batidas, segue o próprio relógio. */
-export function onBeat(e: NonNullable<Clip['effect']>, lt: number): [number, number] {
+export function onBeat(e: NonNullable<Clip['effect']>, lt: number, f?: Fx): [number, number] {
   if (!e.beats) return [e.amount, lt * e.speed]
   let last = -9; for (const b of e.beats) { if (b > lt + 1e-3) break; last = b }
   const q = Math.min(0.999, Math.max(0, lt - last) / (0.4 / Math.max(0.2, e.speed)))
+  if (f?.cyc) return [q < 0.99 ? e.amount : 0, q / f.cyc]
   return e.id === 'pulse' ? [e.amount, q / 2] : e.id === 'flash' ? [e.amount, q / 3] : [e.amount * (1 - q) ** 2, lt]
 }
 const rgb = (h: string): number[] => { const n = parseInt(h.slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255] }
