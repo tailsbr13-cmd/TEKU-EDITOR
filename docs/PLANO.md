@@ -142,4 +142,4 @@ Fontes: [Sapphire](https://www.borisfx.com/products/sapphire/), [Universe](https
 - **Rastro, Rastro de luz, Fantasma colorido e Quadros travados** guardam o quadro anterior. Só aparecem tocando e no arquivo final.
 - **Luz piscando:** nada passa de 3 piscadas por segundo na velocidade normal, e o painel avisa. Aumentar a velocidade passa desse limite.
 - Para conferir o visual: `node scripts/mostruario.mjs fx` ou `tr`.
-- **Correção de cor na exportação:** vídeos com menos de 720 linhas e sem marcação de cor saíam mais escuros no verde do que na prévia. Corrigido em `videoTrack` (`src/media/assets.ts`) e testado.
+- **Correção de cor na exportação:** quando a marcação de cor do arquivo falta ou está incompleta, prévia e exportação escolhiam padrões diferentes, e os tons mudavam. Corrigido em `videoTrack` (`src/media/assets.ts`) e testado.

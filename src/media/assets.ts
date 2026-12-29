@@ -10,14 +10,15 @@ export async function openInput(a: Asset): Promise<Input> {
   return new Input({ source, formats: ALL_FORMATS })
 }
 /**
- * Trilha de vídeo com a cor igual à da prévia. Sem marcação de cor no arquivo, o player do sistema trata vídeo com menos
- * de 720 linhas como SD (BT.601), e o decodificador da exportação supunha HD: o mesmo verde saía mais escuro no arquivo.
+ * Trilha de vídeo com a cor igual à da prévia. Quando a marcação de cor do arquivo falta ou está incompleta, o player
+ * do sistema a ignora e decide pelo tamanho: menos de 720 linhas é SD (BT.601), o resto é HD (BT.709). O decodificador
+ * da exportação completava de outro jeito, e o mesmo verde saía diferente no arquivo.
  */
 export async function videoTrack(input: Input) {
   const v = await input.getPrimaryVideoTrack(); if (!v) return v
   const get = v.getDecoderConfig.bind(v); let c: Awaited<ReturnType<typeof get>> | undefined
   v.getDecoderConfig = async () => {
-    if (c === undefined) { c = await get(); if (c && !c.colorSpace?.matrix && (c.codedHeight ?? 720) < 720) c = { ...c, colorSpace: { primaries: 'smpte170m', transfer: 'smpte170m', matrix: 'smpte170m', fullRange: c.colorSpace?.fullRange ?? false } } }
+    if (c === undefined) { c = await get(); const k = c?.colorSpace; if (c && !(k?.matrix && k.primaries && k.transfer)) { const n = (c.codedHeight ?? 720) < 720 ? 'smpte170m' : 'bt709'; c = { ...c, colorSpace: { primaries: n, transfer: n, matrix: n, fullRange: k?.fullRange ?? false } } } }
     return c
   }
   return v
