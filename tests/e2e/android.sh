@@ -12,7 +12,7 @@ religar() {
 registro
 for fase in "" --voz --fundo --ia; do
   echo "== fase ${fase:-principal}"
-  for i in 1 2 3 4; do
+  for i in 1 2 3 4 5 6; do
     # sem emulador vivo não há o que testar; 124 é tempo esgotado, e um travamento do app se repetiria nas quatro vezes
     [ "$(timeout 10 adb get-state 2> /dev/null)" = device ] || religar $i
     timeout 20 adb shell pm clear br.teku.editor > /dev/null; app; timeout 420 node tests/e2e/android.mjs $fase; R=$?
