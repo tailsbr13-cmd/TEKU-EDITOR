@@ -1,80 +1,20 @@
-name: Compilar TEKU EDITOR
-on:
-  push: { branches: [main] }
-  pull_request:
-  workflow_dispatch:
+name: Teste do emulador
+on: { push: { branches: [teste-emulador] } }
 permissions: { contents: read }
-concurrency:
-  group: compilar-${{ github.ref }}
-  cancel-in-progress: true
 jobs:
-  testes:
-    runs-on: ubuntu-latest
-    timeout-minutes: 70
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-        env: { ELECTRON_SKIP_BINARY_DOWNLOAD: '1' }
-      - run: npm run typecheck && npm test
-      - uses: actions/cache@v4
-        with: { path: public/models, key: whisper-base-v1 }
-      - run: npm run models && npm run build
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
-      - uses: ./.github/actions/voz
-      - run: node tests/e2e/run.mjs web --ia
-      - if: always()
-        run: cat tests/e2e/out/relatorio.txt || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: relatorio-navegador, path: tests/e2e/out }
-
-  windows:
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with: { node-version: 24, cache: npm }
-      - run: npm ci
-      - uses: actions/cache@v4
-        with: { path: public/models, key: whisper-base-v1, enableCrossOsArchive: true }
-      - run: npm run models
-      - run: npm run dist:win
-        env: { CSC_IDENTITY_AUTO_DISCOVERY: 'false' }
-      - uses: actions/upload-artifact@v4
-        with: { name: TEKU-EDITOR-Windows, path: "release/*.exe", compression-level: 0, if-no-files-found: error }
-      - run: choco install ffmpeg -y --no-progress > $null
-      - uses: ./.github/actions/voz
-      - name: Testar o criador da chave do Android
-        shell: powershell
-        run: |
-          $env:TEKU_TESTE_SENHA = [guid]::NewGuid().ToString(); $d = Join-Path $env:RUNNER_TEMP 'chave'
-          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/criar-chave.ps1 -Pasta $d; if ($LASTEXITCODE) { exit 1 }
-          [IO.File]::WriteAllBytes("$d\volta.keystore", [Convert]::FromBase64String((Get-Content "$d\para-o-github.txt" -Raw)))
-          keytool -list -keystore "$d\volta.keystore" -storepass:env TEKU_TESTE_SENHA -alias teku; if ($LASTEXITCODE) { exit 1 }
-          Remove-Item -Recurse -Force $d
-      - name: Instalar e testar o .exe
-        shell: bash
-        run: |
-          export PATH="$PATH:/c/ProgramData/chocolatey/bin"
-          MSYS_NO_PATHCONV=1 "$(ls release/*Instalador.exe)" /S /currentuser
-          EXE="$(cygpath -w "$LOCALAPPDATA")\\Programs\\teku-editor\\TEKU EDITOR.exe"
-          for i in $(seq 60); do [ -f "$EXE" ] && break; EXE="$(find "$(cygpath "$LOCALAPPDATA")/Programs" -name 'TEKU EDITOR.exe' 2>/dev/null | head -1)"; [ -n "$EXE" ] && EXE="$(cygpath -w "$EXE")"; sleep 2; done
-          echo "Instalado em $EXE"; sleep 8
-          node tests/e2e/run.mjs "exe:$EXE" --ia
-        env: { SOFTGL: '1' }
-      - if: always()
-        shell: bash
-        run: cat tests/e2e/out/relatorio.txt || true
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with: { name: relatorio-windows, path: tests/e2e/out }
-
   android:
     runs-on: ubuntu-latest
-    timeout-minutes: 95
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { n: base, gpu: swiftshader_indirect, cores: 3, api: 35, x: '' }
+          - { n: nucleos2, gpu: swiftshader_indirect, cores: 2, api: 35, x: '' }
+          - { n: semvulkan, gpu: swiftshader_indirect, cores: 3, api: 35, x: '-feature -Vulkan' }
+          - { n: angle, gpu: swangle_indirect, cores: 3, api: 35, x: '' }
+          - { n: guest, gpu: guest, cores: 3, api: 35, x: '' }
+          - { n: api34, gpu: swiftshader_indirect, cores: 3, api: 34, x: '' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -101,33 +41,29 @@ jobs:
           ./gradlew assembleRelease bundleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/TEKU-EDITOR-$V.apk; ls -la ../release app/build/outputs/bundle/release
           # o pacote da loja só é entregue com a chave própria: assinado com a de teste, prenderia o aplicativo a uma chave pública
           if [ -n "$TEKU_KEYSTORE" ]; then cp app/build/outputs/bundle/release/app-release.aab ../loja/TEKU-EDITOR-$V.aab; fi
-      - uses: actions/upload-artifact@v4
-        with: { name: TEKU-EDITOR-Play-Store, path: "loja/*.aab", compression-level: 0, if-no-files-found: ignore }
-      - uses: actions/upload-artifact@v4
-        with: { name: TEKU-EDITOR-Android, path: "release/TEKU-EDITOR-*.apk", compression-level: 0, if-no-files-found: error }
       - run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg
       - uses: ./.github/actions/voz
       - name: Testar no emulador
-        timeout-minutes: 60
+        timeout-minutes: 25
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 35
+          api-level: ${{ matrix.api }}
           target: google_apis
           arch: x86_64
           profile: pixel_6
-          cores: 3
+          cores: ${{ matrix.cores }}
           ram-size: 4096M
           heap-size: 576M
           disk-size: 8G
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} ${{ matrix.x }} -no-snapshot -noaudio -no-boot-anim
           script: |
             sleep 45
             adb install -r release/teste.apk
             adb shell settings put system user_rotation 1
-            sh tests/e2e/android.sh
+            sh tests/e2e/exp.sh
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: relatorio-android, path: tests/e2e/out }
+        with: { name: "rel-${{ matrix.n }}", path: tests/e2e/out }
