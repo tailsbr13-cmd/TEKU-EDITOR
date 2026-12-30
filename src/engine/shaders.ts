@@ -85,8 +85,9 @@ void main(){
 export const GRADE = grade(false), GRADE_MAT = grade(true)
 /** Só o fundo, com a pessoa retirada, para ser desfocado em separado. */
 export const MCUT = HEAD + `uniform sampler2D t, uMat; uniform float uInv; void main(){ float m = texture(uMat,uv).r; m = uInv>.5 ? 1.-m : m; m = 1.-smoothstep(.02,.5,m); o = vec4(texture(t,uv).rgb*m, max(m,.004)); }`
-export const BLUR = HEAD + `uniform sampler2D t; uniform vec2 uD; void main(){ vec4 s = texture(t,uv)*.1964; float w[6]=float[](.1748,.1213,.0655,.0275,.0090,.0024);
- for(int i=0;i<6;i++){ vec2 d=uD*float(i+1); s += (texture(t,uv+d)+texture(t,uv-d))*w[i]; } o = s/.9974; }`
+// sem lista de pesos: índice variável em shader derruba algumas placas (e o emulador do Android), além de ser mais lento
+export const BLUR = HEAD + `uniform sampler2D t; uniform vec2 uD; vec4 two(float k){ return texture(t,uv+uD*k)+texture(t,uv-uD*k); }
+void main(){ o = (texture(t,uv)*.1964 + two(1.)*.1748 + two(2.)*.1213 + two(3.)*.0655 + two(4.)*.0275 + two(5.)*.009 + two(6.)*.0024)/.9974; }`
 
 /** Composição de uma camada com opacidade e modos de mesclagem. */
 export const COMP = HEAD + `uniform sampler2D t, uBack; uniform float uOp; uniform vec2 uFlipUv, uSizeF; uniform int uBlend; uniform float uAA;
