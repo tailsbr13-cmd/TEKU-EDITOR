@@ -9,10 +9,10 @@ religar() {
   "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim > $O/emulador.txt 2>&1 &
   timeout 180 adb wait-for-device; for k in $(seq 60); do [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 30; registro
 }
-registro
+registro; rm -f $O/fx-feito.json
 for fase in "" --fx --voz --fundo --ia; do
   echo "== fase ${fase:-principal}"
-  for i in 1 2 3 4 5 6; do
+  for i in 1 2 3 4 5 6 7 8; do
     # sem emulador vivo não há o que testar; 124 é tempo esgotado, e um travamento do app se repetiria nas quatro vezes
     [ "$(timeout 10 adb get-state 2> /dev/null)" = device ] || religar $i
     timeout 20 adb shell pm clear br.teku.editor > /dev/null; timeout 20 adb shell pm grant br.teku.editor android.permission.POST_NOTIFICATIONS; app; timeout 420 node tests/e2e/android.mjs $fase; R=$?

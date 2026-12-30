@@ -47,9 +47,10 @@ if (fase === '--voz') {
 } else if (fase === '--fx') {
   await test('importar vídeo', async () => { const f = await send('a.mp4'); await ev(`(__teku.actions.importFiles([${f}],"main"),0)`); await sleep(1200); await idle(); ok(await ev('__teku.st().project.clips.length') === 1, 'clipe'); await sleep(2500) })
   await test('todos os efeitos e transições compilam na placa de vídeo do aparelho', async () => {
-    // em lotes: o emulador é lento e cada resposta tem tempo máximo
+    // em lotes: o emulador é lento e cada resposta tem tempo máximo. Lotes já aprovados ficam anotados: se o emulador cair, o teste segue do seguinte
+    const PROG = `${O}/fx-feito.json`; let feito = {}; try { feito = JSON.parse(readFileSync(PROG, 'utf8')) } catch { /* primeira vez */ }
     await ev(`(()=>{const S=__teku;window.__bad=[];window.__E=console.error;console.error=(...a)=>{__bad.push(String(a[0]?.message??a[0]).slice(0,160));__E(...a)};S.player.pause();const c=S.st().project.clips[0];S.player.seek(c.start+.4);S.actions.addEffect('blur','x',false);window.__fx=S.st().project.clips.at(-1).id;return 0})()`)
-    const run = async (list, one) => { const n = await ev(`__teku.lib.${list}.length`), t = Date.now(); for (let i = 0; i < n; i += 12) { say(`  · ${list} ${i} de ${n}`); await ev(`window.__p=(async()=>{const S=__teku;for(const e of S.lib.${list}.slice(${i},${i + 12})){S.commit(p=>{${one}});await S.player.settle(1200)}return 0})()`) } return [n, Math.round((Date.now() - t) / n)] }
+    const run = async (list, one) => { const n = await ev(`__teku.lib.${list}.length`), t = Date.now(); for (let i = 0; i < n; i += 12) { if (feito[list + i]) continue; say(`  · ${list} ${i} de ${n}`); const antes = await ev('__bad.length'); await ev(`window.__p=(async()=>{const S=__teku;for(const e of S.lib.${list}.slice(${i},${i + 12})){S.commit(p=>{${one}});await S.player.settle(1200)}return 0})()`); if (await ev('__bad.length') === antes) { feito[list + i] = 1; writeFileSync(PROG, JSON.stringify(feito)) } } return [n, Math.round((Date.now() - t) / n)] }
     const [nf, mf] = await run('EFFECTS', 'p.clips.find(c=>c.id==__fx).effect.id=e.id'); shot('biblioteca')
     await ev(`(()=>{const S=__teku;S.actions.select(__fx);S.actions.remove();S.commit(p=>{const c=p.clips[0];p.clips.push({...JSON.parse(JSON.stringify(c)),id:'zz',start:c.start+c.dur-1,trans:{type:'fade',dur:1}})});const c=S.st().project.clips[0];S.player.seek(c.start+c.dur-.6);return 0})()`)
     const [nt, mt] = await run('TRANSITIONS', "p.clips.find(c=>c.id=='zz').trans.type=e.id"); shot('transicao')
