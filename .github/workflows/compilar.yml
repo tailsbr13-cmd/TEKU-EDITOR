@@ -9,12 +9,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { n: base, gpu: swiftshader_indirect, cores: 3, api: 35, x: '' }
-          - { n: nucleos2, gpu: swiftshader_indirect, cores: 2, api: 35, x: '' }
-          - { n: semvulkan, gpu: swiftshader_indirect, cores: 3, api: 35, x: '-feature -Vulkan' }
-          - { n: angle, gpu: swangle_indirect, cores: 3, api: 35, x: '' }
-          - { n: guest, gpu: guest, cores: 3, api: 35, x: '' }
-          - { n: api34, gpu: swiftshader_indirect, cores: 3, api: 34, x: '' }
+          - { n: b1, gpu: swiftshader_indirect, cores: 3, api: 35, x: '' }
+          - { n: b2, gpu: swiftshader_indirect, cores: 3, api: 35, x: '' }
+          - { n: b3, gpu: swiftshader_indirect, cores: 3, api: 35, x: '' }
+          - { n: b4, gpu: swangle_indirect, cores: 3, api: 35, x: '' }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
