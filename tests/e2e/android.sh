@@ -10,7 +10,7 @@ religar() {
   timeout 180 adb wait-for-device; for k in $(seq 60); do [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 30; registro
 }
 registro
-for fase in "" --voz --fundo --ia; do
+for fase in "" --fx --voz --fundo --ia; do
   echo "== fase ${fase:-principal}"
   for i in 1 2 3 4 5 6; do
     # sem emulador vivo não há o que testar; 124 é tempo esgotado, e um travamento do app se repetiria nas quatro vezes

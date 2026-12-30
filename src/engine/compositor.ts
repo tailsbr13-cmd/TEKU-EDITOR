@@ -34,7 +34,7 @@ export class Compositor {
     this.gl = gl
     this.maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE)
     canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); this.lost = true })
-    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.fbos.clear(); this.texs.clear(); this.aux.clear(); this.pend.clear(); this.broken.clear(); this.hist.clear(); this.warmed = null; this.init() })
+    canvas.addEventListener('webglcontextrestored', () => { this.lost = false; this.progs.clear(); this.fbos.clear(); this.texs.clear(); this.aux.clear(); this.pend.clear(); this.broken.clear(); this.hist.clear(); this.seen.clear(); this.warmed = null; this.init() })
     this.init()
   }
   private init() {
@@ -78,10 +78,16 @@ export class Compositor {
     }
     this.warmed = p
   }
+  private seen = new Map<string, number>()
+  /** Guarda só os recursos usados há pouco: quem passeia pela biblioteca inteira não enche a memória da placa de vídeo. */
+  private trim() {
+    if (this.seen.size <= 40) return
+    for (const [n, at] of [...this.seen].sort((a, b) => a[1] - b[1]).slice(0, 16)) { if (at === this.tick) return; const p = this.progs.get(n); if (p) { this.gl.deleteProgram(p.p); this.progs.delete(n) } this.seen.delete(n) }
+  }
   /** Programa de um recurso da biblioteca. Se a placa de vídeo recusar, o recurso é ignorado e o resto do vídeo segue. */
   private lib(name: string, make: () => string): Prog | null {
     if (this.broken.has(name)) return null
-    try { return this.prog(name, make()) } catch (e) { this.broken.add(name); console.error(e); return null }
+    try { this.trim(); const p = this.prog(name, make()); this.seen.set(name, this.tick); return p } catch (e) { this.broken.add(name); console.error(e); return null }
   }
   private fbo(name: string, w: number, h: number): Fbo {
     w = Math.max(1, Math.min(this.maxTex, Math.round(w))); h = Math.max(1, Math.min(this.maxTex, Math.round(h)))
