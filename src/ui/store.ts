@@ -144,26 +144,34 @@ async function makeThumb(): Promise<Blob | undefined> {
   const h = 180, w = Math.round(h * c.width / c.height), o = new OffscreenCanvas(w, h); o.getContext('2d')!.drawImage(c, 0, 0, w, h)
   return o.convertToBlob({ type: 'image/webp', quality: 0.8 })
 }
-addEventListener('visibilitychange', () => { if (document.hidden) { void flush(); if (!st().job) player.pause() } })
+addEventListener('visibilitychange', () => { if (document.hidden) { void flush(); if (!st().job) player.pause() } else if (!st().job) void checkMissing() })
 addEventListener('pagehide', () => void flush())
 addEventListener('beforeunload', () => void flush())
 
+/** Procura arquivos que saíram do lugar: ao abrir o projeto e ao voltar para o aplicativo. */
+async function checkMissing() {
+  const p = st().project; if (!p) return; const { assetExists } = await import('../media/assets'), missing: string[] = []
+  for (const a of p.assets) if (!(await assetExists(a))) missing.push(a.id)
+  if (st().project?.id === p.id && missing.join() !== st().missing.join() && missing.join() !== ignored) st().set({ missing })
+}
+let ignored = ''
+/** "Ignorar" vale enquanto a lista de ausentes for a mesma. */
+export const ignoreMissing = () => { ignored = st().missing.join(); st().set({ missing: [] }) }
 export async function openProject(p: Project) {
-  const { assetExists } = await import('../media/assets')
-  lastKey = ''
+  lastKey = ''; ignored = ''
   st().set({ project: p, past: [], future: [], sel: null, multi: [], picking: false, preview: null, tool: null, sheet: null, missing: [], saved: false })
   player.time = 0; player.onTime!(0); after(p)
   await put('kv', 'open', p.id)
   if (p.clips.length) await pushVersion(p, true)
-  const missing: string[] = []
-  for (const a of p.assets) if (!(await assetExists(a))) missing.push(a.id)
-  if (st().project?.id === p.id) st().set({ missing })
+  await checkMissing()
 }
 export async function closeProject() {
   player.pause(); st().set({ saved: false }); thumbAt = 0
   await flush(); await del('kv', 'open'); st().set({ project: null, sel: null, multi: [], picking: false, preview: null, tool: null, sheet: null })
 }
 
+/** Erros do sistema em português claro. */
+export const plain = (e: Error) => e.name === 'QuotaExceededError' || /quota|ENOSPC|no space/i.test(e.message) ? 'Não há espaço livre suficiente neste aparelho. Libere espaço e tente de novo.' : e.name === 'NotFoundError' || /ENOENT|could not be found/i.test(e.message) ? 'Um arquivo do projeto não foi encontrado. Ele pode ter sido movido ou apagado.' : e.name === 'NotAllowedError' ? 'O sistema não deu permissão para esta ação.' : e.message || String(e)
 /** Executa uma tarefa longa com progresso, cancelamento e nova tentativa. */
 export async function runJob<T>(title: string, fn: (on: (step: string, k: number) => void, signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
   const { setBusy } = await import('../media/platform')
@@ -177,7 +185,7 @@ export async function runJob<T>(title: string, fn: (on: (step: string, k: number
     if (ac.signal.aborted || (e as Error).name === 'AbortError') { st().set({ job: null }); toast('Tarefa cancelada.'); res(undefined) }
     else {
       console.error(title, e)
-      upd({ error: (e as Error).message || String(e), cancel: () => { st().set({ job: null }); res(undefined) }, retry: () => { st().set({ job: null }); void runJob(title, fn).then(res) } })
+      upd({ error: plain(e as Error), cancel: () => { st().set({ job: null }); res(undefined) }, retry: () => { st().set({ job: null }); void runJob(title, fn).then(res) } })
     }
   } finally { void setBusy(false) }
   return done

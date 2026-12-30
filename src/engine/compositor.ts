@@ -302,6 +302,24 @@ export class Compositor {
     for (const [id, x] of this.aux) if (this.tick - x.used > 60) { gl.deleteTexture(x.tex); this.aux.delete(id) }
     for (const [id, x] of this.texs) if (this.tick - x.used > 600) { gl.deleteTexture(x.tex); this.texs.delete(id) }
   }
+  private packs: { buf: WebGLBuffer; sync: WebGLSync | null }[] = []; private turn = 0
+  /** Começa a ler o último quadro em YUV. A leitura corre em paralelo; `unpack` a recolhe alguns quadros depois. */
+  pack() {
+    const gl = this.gl, W = this.canvas.width, H = this.canvas.height, sy = Math.ceil(W / 8) * 8, size = sy * H * 1.5, tall = H * 1.5 > this.maxTex, w = tall ? sy / 2 : sy / 4, h = Math.ceil(size / 4 / w), pr = this.prog('yuv', SH.YUV), f = this.fbo('yuv', w, h)
+    this.target(f, f.w, f.h); gl.disable(gl.BLEND); this.bind(0, this.fbo('acc', W, H).tex, pr.u.t); gl.uniform2i(pr.u.uD, W, H); gl.uniform1i(pr.u.uW, w); gl.uniform1i(pr.u.uS, sy / 4); this.quad(pr, f.w, f.h)
+    const i = this.turn++ % 3, k = (this.packs[i] ??= { buf: gl.createBuffer()!, sync: null })
+    gl.bindBuffer(gl.PIXEL_PACK_BUFFER, k.buf); gl.bufferData(gl.PIXEL_PACK_BUFFER, w * h * 4, gl.STREAM_READ); gl.readPixels(0, 0, f.w, f.h, gl.RGBA, gl.UNSIGNED_BYTE, 0); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    k.sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0); gl.flush()
+    return { i, w: W, h: H, stride: sy, size }
+  }
+  async unpack(q: ReturnType<Compositor['pack']>) {
+    const gl = this.gl, k = this.packs[q.i]
+    while (k.sync && !gl.isContextLost()) { const s = gl.clientWaitSync(k.sync, 0, 0); if (s === gl.ALREADY_SIGNALED || s === gl.CONDITION_SATISFIED) break; if (s === gl.WAIT_FAILED) break; await new Promise(r => setTimeout(r)) }
+    if (gl.isContextLost()) { this.lost = true; throw new Error('A placa de vídeo interrompeu a renderização. Tente novamente com resolução menor.') }
+    if (k.sync) { gl.deleteSync(k.sync); k.sync = null }
+    const data = new Uint8Array(q.size); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, k.buf); gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, data); gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null)
+    const y = q.stride * q.h; return { data, layout: [{ offset: 0, stride: q.stride }, { offset: y, stride: q.stride / 2 }, { offset: y + q.stride / 2 * q.h / 2, stride: q.stride / 2 }] }
+  }
   finish() { this.gl.finish() }
   dispose() { this.gl.getExtension('WEBGL_lose_context')?.loseContext(); this.lost = true }
 }

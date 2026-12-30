@@ -5,7 +5,8 @@ import { newProject, uid } from '../core/factory'
 import { get, del, saveTemplate, listProjects, loadProject, removeProject, saveProject, versions, type Version } from '../media/db'
 import { collectGarbage } from '../media/assets'
 import { openProject, toast } from './store'
-import { packProject, pickFiles, unpackProject } from './actions'
+import { dropPending, packProject, pendingExport, pickFiles, savePending, unpackProject } from './actions'
+import type { Ready } from '../media/platform'
 import { Mark, Modal, time } from './widgets'
 import { RatioPick } from './Dialogs'
 import { About, Prefs } from './About'
@@ -14,10 +15,12 @@ import { openExample, SaveTemplate, Templates } from './Create'
 export function Home() {
   const [list, setList] = useState<ProjectMeta[] | null>(null), [crash, setCrash] = useState<ProjectMeta | null>(null), [menu, setMenu] = useState<string | null>(null)
   const [dlg, setDlg] = useState<{ k: 'new' | 'prefs' | 'about' | 'tpl' } | { k: 'save'; p: Project; m: ProjectMeta } | { k: 'name' | 'del'; m: ProjectMeta } | { k: 'ver'; m: ProjectMeta; v: Version[] } | null>(null)
+  const [wait, setWait] = useState<Ready>()
   const load = async () => { const l = await listProjects(); setList(l); return l }
   useEffect(() => { void (async () => {
     try {
       const l = await load(), id = await get<string>('kv', 'open'); if (id) setCrash(l.find(x => x.id === id) ?? null)
+      setWait(await pendingExport())
       void navigator.storage?.persist?.(); await collectGarbage()
     } catch (e) { setList([]); toast(`Não foi possível ler os projetos: ${(e as Error).message}`, 'erro') }
   })() }, [])
@@ -27,6 +30,7 @@ export function Home() {
   return <main className="home" onClick={() => setMenu(null)}>
     <header><Mark size={76} /><h1>TEKU <span>EDITOR</span></h1><button className="ic" aria-label="Preferências" title="Preferências" onClick={() => setDlg({ k: 'prefs' })}><Settings2 /></button><button className="ic" aria-label="Sobre" title="Sobre" onClick={() => setDlg({ k: 'about' })}><Info /></button></header>
     {crash && <div className="crash" role="alert"><span>O editor fechou com <b>{crash.name}</b> aberto. Tudo foi salvo até o último ajuste.</span><button className="btn main" onClick={() => void open(crash.id)}>Continuar</button><button className="btn" onClick={() => { setCrash(null); void del('kv', 'open') }}>Agora não</button></div>}
+    {wait && <div className="crash" role="alert"><span><b>{wait.name}.{wait.ext}</b> ficou pronto, mas não foi salvo na galeria.</span><button className="btn main" onClick={() => void savePending(wait).then(ok => ok && setWait(undefined))}>Salvar agora</button><button className="btn" onClick={() => { setWait(undefined); void dropPending(wait) }}>Descartar</button></div>}
     <div className="home-a"><button className="new grad" onClick={() => setDlg({ k: 'new' })}><Plus />Novo projeto</button><button className="btn" onClick={() => setDlg({ k: 'tpl' })}><LayoutTemplate />Modelos</button><button className="btn" onClick={() => void imp()}><FolderInput />Abrir arquivo .teku</button></div>
     <div className="quick" aria-label="Começar em um formato">{QUICK.map(([n, r, w, h]) => <button key={n} onClick={() => { const p = newProject(`Projeto ${(list?.length ?? 0) + 1}`, w, h); void saveProject(p).then(() => openProject(p)) }}><i style={{ aspectRatio: `${w}/${h}`, [w >= h ? 'width' : 'height']: 'calc(30*var(--u))' }} /><b>{n}</b><span>{r}</span></button>)}</div>
     {list && !list.length && <div className="none"><Clapperboard /><p>Seus projetos vão aparecer aqui.</p><button className="btn" onClick={() => void openExample()}>Abrir um projeto de exemplo</button></div>}

@@ -7,7 +7,7 @@ import { sceneCuts, SILENCE0, silentSpans } from '../src/ai/analyze'
 import { Loudness, VoiceEnhancer } from '../src/engine/dsp'
 import { decodeText, parseSrt, toSrt } from '../src/core/srt'
 import { buildCues, cleanWords, speechWindows } from '../src/ai/segment'
-import { Equalizer, limit, Resampler, SR, Stretcher, varispeed, type Source, type Stereo } from '../src/engine/dsp'
+import { Equalizer, Limiter, LOOK, Resampler, SR, Stretcher, varispeed, type Source, type Stereo } from '../src/engine/dsp'
 
 const asset = (id = 'a', dur = 10): Asset => ({ id, kind: 'video', name: id, size: 1, storage: 'app', path: id, mime: '', dur, w: 1920, h: 1080, fps: 30, hasAudio: true })
 const vid = (o = {}) => newClip('video', { assetId: 'a', dur: 10, ...o })
@@ -69,7 +69,13 @@ describe('áudio', () => {
   it('estica sem mudar o tom', async () => { for (const t of [.5, 1.5, 2]) { const x = await take(new Stretcher(sine(440), t)); expect(Math.abs(freq(x) - 440)).toBeLessThan(8); expect(rms(x)).toBeGreaterThan(.3) } })
   it('velocidade com e sem tom, e semitons', async () => { expect(Math.abs(freq(await take(varispeed(sine(300), 2, 0, true))) - 300)).toBeLessThan(8); expect(Math.abs(freq(await take(varispeed(sine(300), 2, 0, false))) - 600)).toBeLessThan(8); expect(Math.abs(freq(await take(varispeed(sine(300), 1, 12, true))) - 600)).toBeLessThan(10) })
   it('equalizador muda só a banda escolhida', async () => { const g = async (f: number, eq: number[]) => { const [a, b] = await sine(f).read(48000); new Equalizer(eq, EQ_FREQS).process([a, b]); return 20 * Math.log10(rms(a.subarray(4800)) / (.5 / Math.SQRT2)) }; expect(await g(60, [12, 0, 0, 0, 0])).toBeGreaterThan(5); expect(Math.abs(await g(3600, [12, 0, 0, 0, 0]))).toBeLessThan(.5); expect(await g(910, [0, 0, -12, 0, 0])).toBeCloseTo(-12, 0); expect(await g(18000, [0, 0, 0, 0, 12])).toBeGreaterThan(9) })
-  it('limitador nunca passa de 1', () => { const x = new Float32Array([.5, -.79, 1.5, -4]); limit(x); expect(x[0]).toBe(.5); expect(Math.max(...x.map(Math.abs))).toBeLessThanOrEqual(1) })
+  it('limitador: segura picos sem distorcer e não toca no que cabe', () => {
+    const tone = (a: number, n = 48000): Stereo => { const x = new Float32Array(n); for (let i = 0; i < n; i++) x[i] = a * Math.sin(2 * Math.PI * 1000 * i / 48000); return [x, x.slice()] }, thd = (x: Float32Array) => { let h = 0, f = 0; for (const k of [1, 2, 3, 5, 7, 9]) { let s = 0, c = 0; for (let i = 24000; i < 48000; i++) { s += x[i] * Math.sin(2 * Math.PI * 1000 * k * i / 48000); c += x[i] * Math.cos(2 * Math.PI * 1000 * k * i / 48000) } if (k === 1) f = Math.hypot(s, c); else h += s * s + c * c } return Math.sqrt(h) / f }
+    const loud = tone(1.6); new Limiter().process(loud); expect(Math.max(...loud[0].map(Math.abs))).toBeLessThanOrEqual(.9701); expect(thd(loud[0])).toBeLessThan(.005)
+    const ok = tone(.9), was = ok[0].slice(); new Limiter().process(ok); expect(ok[0].slice(LOOK)).toEqual(was.slice(0, 48000 - LOOK))
+    const spike: Stereo = [new Float32Array(48000).fill(.1), new Float32Array(48000).fill(.1)]; spike[0][9000] = -4; new Limiter().process(spike); expect(Math.max(...spike[0].map(Math.abs))).toBeLessThanOrEqual(.9701); expect(spike[0][47000]).toBeCloseTo(.1, 3)
+    const a = tone(1.6), b = tone(1.6), l = new Limiter(); new Limiter().process(a); for (let i = 0; i < 48000; i += 1000) l.process([b[0].subarray(i, i + 1000), b[1].subarray(i, i + 1000)]); expect(b[0]).toEqual(a[0])
+  })
 })
 
 describe('cor', () => {

@@ -149,9 +149,29 @@ function biquad(type: 'low' | 'high' | 'peak', f: number, gain: number) {
   }
   return [b0 / a0, b1 / a0, b2 / a0, a1 / a0, a2 / a0]
 }
-/** Limitador suave: transparente até 0,8 e nunca passa de 1. */
-export function limit(x: Float32Array) {
-  for (let i = 0; i < x.length; i++) { const v = x[i], a = Math.abs(v); if (a > 0.8) x[i] = Math.sign(v) * (0.8 + 0.2 * Math.tanh((a - 0.8) / 0.2)) }
+/**
+ * Limitador que olha 5 ms à frente: abaixa o volume um pouco antes do pico e devolve aos poucos, sem cortar a onda.
+ * Abaixo do teto o som passa intacto. Guarda estado entre chamadas, por isso vale um por saída.
+ */
+export const LOOK = 240
+export class Limiter {
+  private x = [new Float32Array(LOOK), new Float32Array(LOOK)]; private hold = new Float64Array(LOOK + 1).fill(1); private r = new Float64Array(LOOK + 1).fill(1); private n = 0; private env = 1; private low = 0
+  constructor(private top = 0.97, private back = 1 - Math.exp(-1 / (SR * 0.12))) {}
+  /** Recebe `n` amostras e devolve `n`, atrasadas em LOOK. */
+  process([l, r]: Stereo) {
+    const W = LOOK + 1, { top, hold, back } = this
+    for (let i = 0; i < l.length; i++) {
+      const a = Math.max(Math.abs(l[i]), Math.abs(r[i])), k = this.n % W, d = this.n % LOOK
+      hold[k] = a > top ? top / a : 1; if (hold[k] < 1) this.low = W
+      let m = 1; if (this.low > 0) { this.low--; for (let j = 0; j < W; j++) if (hold[j] < m) m = hold[j] }
+      this.env = Math.min(m, this.env + (1 - this.env) * back); if (this.env > 0.99999) this.env = 1
+      this.r[k] = this.env
+      let g = 1; if (this.env < 1 || this.quiet > 0) { this.quiet = this.env < 1 ? W : this.quiet - 1; let s = 0; for (let j = 0; j < W; j++) s += this.r[j]; g = s / W }
+      const [p, q] = [this.x[0][d], this.x[1][d]]; this.x[0][d] = l[i]; this.x[1][d] = r[i]; this.n++
+      l[i] = p * g; r[i] = q * g
+    }
+  }
+  private quiet = 0
 }
 
 type Bq = { c: number[]; z: Float64Array }

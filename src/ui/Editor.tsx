@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { ArrowLeftToLine, ArrowRightToLine, Camera, ChevronFirst, ChevronLast, ChevronLeft, Copy, BoxSelect, Diamond, Flag, Keyboard, Library, Pause, Play, Redo2, Scissors, Settings2, Trash2, Undo2, Upload, ZoomIn, ZoomOut } from 'lucide-react'
 import * as T from '../core/timeline'
 import { isTouch } from '../media/platform'
-import { clock, closeProject, player, redo, st, toast, undo, useStore } from './store'
+import { ignoreMissing, clock, closeProject, player, redo, st, toast, undo, useStore } from './store'
 import * as A from './actions'
 import { Stage } from './Stage'
 import { Timeline } from './Timeline'
@@ -55,7 +55,7 @@ export function Editor() {
       <div className="st-r"><Meter /><button className="mark-b" onClick={A.toggleMarker} aria-label="Marcador na linha do tempo" title="Marcador"><Flag /></button><button onClick={() => zoom(1 / 1.5)} aria-label="Afastar linha do tempo" title="Afastar"><ZoomOut /></button><button onClick={() => zoom(1.5)} aria-label="Aproximar linha do tempo" title="Aproximar"><ZoomIn /></button></div>
     </div>
     <Timeline />
-    {missing.length > 0 && <div className="miss" role="alert"><span>{missing.length === 1 ? 'Um arquivo mudou de lugar:' : `${missing.length} arquivos mudaram de lugar:`} <b>{T.getAsset(p, missing[0])?.name}</b></span><button className="btn main" onClick={() => void A.relink(missing[0])}>Localizar</button><button className="btn" onClick={() => st().set({ missing: [] })}>Ignorar</button></div>}
+    {missing.length > 0 && <div className="miss" role="alert"><span>{missing.length === 1 ? 'Um arquivo mudou de lugar:' : `${missing.length} arquivos mudaram de lugar:`} <b>{T.getAsset(p, missing[0])?.name}</b></span><button className="btn main" onClick={() => void A.relink(missing[0])}>Localizar</button><button className="btn" onClick={ignoreMissing}>Ignorar</button></div>}
     <Tips /><Sheets />
   </div>
 }

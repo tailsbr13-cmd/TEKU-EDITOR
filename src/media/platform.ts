@@ -97,10 +97,19 @@ export async function mediaUrl(kind: 'app' | 'path', ref: string): Promise<strin
 
 /* ---------- saída de exportação ---------- */
 export interface SaveResult { where: string; open?: () => void; share?: () => void; label?: string }
-export interface ExportSink { writable: WritableStream<StreamTargetChunk>; finish(): Promise<SaveResult>; abort(): Promise<void> }
+/** Arquivo pronto dentro do aplicativo, à espera de ser copiado para a galeria ou para Downloads. */
+export interface Ready { tmp: string; name: string; ext: string; mime: string }
+/** `finish` pode ser chamado de novo se a cópia final falhar: o arquivo pronto continua guardado até dar certo. */
+export interface ExportSink { writable: WritableStream<StreamTargetChunk>; ready?: Ready; finish(onCopy?: (k: number) => void): Promise<SaveResult>; abort(): Promise<void> }
+export async function deliver(r: Ready, onCopy?: (k: number) => void): Promise<SaveResult> {
+  const x = await saveBlob(await openMedia(r.tmp), `${r.name}.${r.ext}`, r.mime, onCopy)
+  // no navegador o download ainda está lendo o arquivo; ele é apagado na próxima abertura do app
+  if (isAndroid) await deleteMedia(r.tmp); else unsaved.delete(r.tmp)
+  return x
+}
 const clean = (s: string) => s.replace(/[^\p{L}\p{N} ._-]+/gu, '').trim() || 'video'
 
-export async function openExport(name: string, ext: string, mime: string, onCopy?: (k: number) => void): Promise<ExportSink | null> {
+export async function openExport(name: string, ext: string, mime: string): Promise<ExportSink | null> {
   name = clean(name)
   if (desktop) {
     const f = await desktop.exportOpen(name, ext); if (!f) return null
@@ -110,18 +119,10 @@ export async function openExport(name: string, ext: string, mime: string, onCopy
       abort: () => desktop!.close(f.id, false),
     }
   }
-  const tmp = `export-${Date.now()}.${ext}`
-  const w = await mediaWriter(tmp)
+  const ready: Ready = { tmp: `export-${Date.now()}.${ext}`, name, ext, mime }, w = await mediaWriter(ready.tmp); let closed = false
   return {
-    writable: new WritableStream({ write: c => w.write(c.data, c.position) }),
-    async finish() {
-      await w.close()
-      const file = await openMedia(tmp)
-      const r = await saveBlob(file, `${name}.${ext}`, mime, onCopy)
-      // no navegador o download ainda está lendo o arquivo; ele é apagado na próxima abertura do app
-      if (isAndroid) await deleteMedia(tmp); else unsaved.delete(tmp)
-      return r
-    },
+    writable: new WritableStream({ write: c => w.write(c.data, c.position) }), ready,
+    async finish(onCopy) { if (!closed) { await w.close(); closed = true } return deliver(ready, onCopy) },
     abort: () => w.abort(),
   }
 }

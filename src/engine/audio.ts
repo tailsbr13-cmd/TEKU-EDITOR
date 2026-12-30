@@ -3,7 +3,7 @@ import type { Asset, Clip, Project } from '../core/types'
 import { end, gainAt, getAsset, hasAudio, isTimed, sourceTime, speedAt } from '../core/timeline'
 import { EQ_FREQS } from '../core/factory'
 import { openInput } from '../media/assets'
-import { VoiceEnhancer, Equalizer, limit, Resampler, silence, SR, varispeed, type Source, type Stereo } from './dsp'
+import { VoiceEnhancer, Equalizer, Limiter, LOOK, Resampler, silence, SR, varispeed, type Source, type Stereo } from './dsp'
 
 /** Lê o áudio de um arquivo em sequência, em 48 kHz estéreo, sem carregar tudo na memória. */
 export class PcmStream implements Source {
@@ -80,10 +80,16 @@ class Voice {
 export class Mixer {
   private voices = new Map<string, Voice>()
   onError?: (c: Clip, e: unknown) => void
-  async render(p: Project, from: number, n: number, only?: (c: Clip) => boolean): Promise<Stereo> {
+  private lim = new Limiter(); private at = -1
+  /** Som final a partir da amostra `from`. O limitador lê um instante à frente, então a mistura corre LOOK amostras adiantada. */
+  async render(p: Project, from: number, n: number): Promise<Stereo> {
+    if (this.at !== from) { this.lim = new Limiter(); this.lim.process(await this.mix(p, from, LOOK)) }
+    this.at = from + n; const out = await this.mix(p, from + LOOK, n); this.lim.process(out); return out
+  }
+  private async mix(p: Project, from: number, n: number): Promise<Stereo> {
     const out = silence(n), live = new Set<string>()
     await Promise.all(p.clips.map(async c => {
-      if (!isTimed(c) || c.muted || !hasAudio(p, c) || (only && !only(c))) return
+      if (!isTimed(c) || c.muted || !hasAudio(p, c)) return
       if (p.tracks.find(t => t.id === c.trackId)?.muted) return
       const a = Math.max(from, Math.round(c.start * SR)), b = Math.min(from + n, Math.round(end(c) * SR))
       if (b <= a) return
@@ -100,10 +106,9 @@ export class Mixer {
       }
     }))
     for (const [id, v] of this.voices) if (!live.has(id)) { v.close(); this.voices.delete(id) }
-    limit(out[0]); limit(out[1])
     return out
   }
-  reset() { this.voices.forEach(v => v.close()); this.voices.clear() }
+  reset() { this.at = -1; this.voices.forEach(v => v.close()); this.voices.clear() }
 }
 /** Durante uma transição de vídeo o som dos dois clipes se cruza. */
 function transGain(p: Project, c: Clip): (t: number) => number {

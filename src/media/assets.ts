@@ -1,7 +1,7 @@
 import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, UrlSource } from 'mediabunny'
 import type { Asset, Project } from '../core/types'
 import { uid } from '../core/factory'
-import { deleteMedia, desktop, desktopUrl, onDesktop, listMedia, mediaUrl, openMedia, saveMedia, unsaved } from './platform'
+import { deleteMedia, desktop, desktopUrl, onDesktop, listMedia, mediaUrl, openMedia, saveMedia, unsaved, type Ready } from './platform'
 import { all, del, get, put, templates } from './db'
 
 export async function assetUrl(a: Asset) { return mediaUrl(a.storage, a.path!) }
@@ -194,5 +194,6 @@ export async function collectGarbage() {
   ;(await all<Project>('projects')).forEach(add)
   ;(await all<{ project: Project }[]>('history')).flat().forEach(v => add(v.project))
   ;(await templates()).forEach(t => add(t.project))
+  const wait = await get<Ready>('kv', 'pendente'); if (wait) used.add(wait.tmp)
   for (const f of files) if (!used.has(f) && !unsaved.has(f)) { await deleteMedia(f); await del('derived', f.split('.')[0]) }
 }

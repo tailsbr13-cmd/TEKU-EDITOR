@@ -1,6 +1,6 @@
 import {
-  AudioSample, AudioSampleSource, canEncodeAudio, canEncodeVideo, CanvasSource, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, Output, StreamTarget,
-  WavOutputFormat, WebMOutputFormat, type AudioCodec, type OutputFormat, type StreamTargetChunk, type VideoCodec,
+  AudioSample, AudioSampleSource, canEncodeAudio, canEncodeVideo, MovOutputFormat, Mp3OutputFormat, Mp4OutputFormat, Output, StreamTarget,
+  VideoSample, VideoSampleSource, WavOutputFormat, WebMOutputFormat, type AudioCodec, type OutputFormat, type StreamTargetChunk, type VideoCodec,
 } from 'mediabunny'
 import type { Project } from '../core/types'
 import { hasAudio, isTimed, isVisual, projectDur } from '../core/timeline'
@@ -58,9 +58,9 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
   const [W, H] = exportSize(p, s.res), began = performance.now()
   const output = new Output({ format: f.make(), target: new StreamTarget(writable, { chunked: true, chunkSize: 4 << 20 }) })
   const total = Math.max(1, Math.round(dur * s.fps))
-  let comp: Compositor | undefined, vs: CanvasSource | undefined, prov: ExportProvider | undefined, hw = false
+  let comp: Compositor | undefined, vs: VideoSampleSource | undefined, prov: ExportProvider | undefined, hw = false
   const mixer = new Mixer(); let audioErr: unknown
-  mixer.onError = (_c, e) => { audioErr = e }
+  mixer.onError = (c, e) => { audioErr ??= Object.assign(new Error(`Não foi possível ler o som de "${c.name}". Confira se o arquivo ainda existe.`), { cause: e }) }
   try {
     if (f.video) {
       const accel = await pickAccel(f.video, W, H, s.fps, s.bitrate)
@@ -68,7 +68,7 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
       hw = accel === 'prefer-hardware'
       const canvas = new OffscreenCanvas(W, H)
       comp = new Compositor(canvas, true)
-      vs = new CanvasSource(canvas, { codec: f.video, bitrate: s.bitrate, keyFrameInterval: 2, hardwareAcceleration: accel, latencyMode: 'quality' })
+      vs = new VideoSampleSource({ codec: f.video, bitrate: s.bitrate, keyFrameInterval: 2, hardwareAcceleration: accel, latencyMode: 'quality' })
       output.addVideoTrack(vs, { frameRate: s.fps })
       prov = new ExportProvider(p, Array.from({ length: total }, (_, i) => i / s.fps), W, H)
       if (!p.clips.some(isVisual) ) throw new Error('Não há imagem na linha do tempo. Escolha um formato só de áudio.')
@@ -88,12 +88,19 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
       while (as && apos < end) {
         const n = Math.min(24000, samples - apos); if (n <= 0) return
         const [l, r] = await mixer.render(p, apos, n)
-        if (audioErr) throw new Error(`Falha ao ler o áudio: ${(audioErr as Error).message ?? audioErr}`)
+        if (audioErr) throw audioErr
         const data = new Float32Array(n * 2); data.set(l); data.set(r, n)
         const smp = new AudioSample({ data, format: 'f32-planar', numberOfChannels: 2, sampleRate: SR, timestamp: apos / SR })
         await as.add(smp); smp.close(); apos += n
         if (!vs) { signal.throwIfAborted(); onProgress(apos / samples, 0) }
       }
+    }
+    // até 2 quadros ficam em leitura enquanto o seguinte é desenhado: a placa de vídeo e o codificador trabalham juntos
+    const line: { q: ReturnType<Compositor['pack']>; t: number }[] = []
+    const send = async () => {
+      const { q, t } = line.shift()!, { data, layout } = await comp!.unpack(q)
+      const v = new VideoSample(data, { format: 'I420', codedWidth: q.w, codedHeight: q.h, layout, timestamp: t, duration: 1 / s.fps, colorSpace: { primaries: 'bt709', transfer: 'bt709', matrix: 'bt709', fullRange: false } })
+      try { await vs!.add(v) } finally { v.close() }
     }
     if (vs && comp && prov) for (let i = 0; i < total; i++) {
       signal.throwIfAborted()
@@ -101,10 +108,11 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
       await prov.prepare(t)
       if (comp.lost) throw new Error('A placa de vídeo interrompeu a renderização. Tente novamente com resolução menor.')
       comp.render(p, t, prov)
-      await vs.add(t, 1 / s.fps)
+      line.push({ q: comp.pack(), t }); if (line.length > 2 || i === total - 1) await send()
       await audioTo(Math.min(samples, Math.round((t + 0.5) * SR)))
       if (i % 5 === 0) { onProgress((i + 1) / total, (i + 1) / ((performance.now() - began) / 1000)); if (i % 30 === 0) await new Promise(r => setTimeout(r)) }
     }
+    while (line.length) await send()
     await audioTo(samples)
     signal.throwIfAborted()
     await output.finalize(); onProgress(1, 0)

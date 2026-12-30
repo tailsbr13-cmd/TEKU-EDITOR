@@ -6,6 +6,18 @@ float luma(vec3 c){ return dot(c, vec3(.2126,.7152,.0722)); }
 export const VERT = `#version 300 es
 in vec2 p; out vec2 uv; uniform mat3 uM; uniform vec2 uSize;
 void main(){ uv = p; vec2 q = (uM*vec3(p,1.)).xy; gl_Position = vec4(q/uSize*2.-1., 0., 1.); }`
+/**
+ * Quadro final em YUV 4:2:0 com a faixa de cor padrão de vídeo (BT.709, 16 a 235), a que toda TV, player e rede social espera.
+ * Os planos Y, U e V saem em sequência, 4 bytes por ponto: uW é a largura da textura e uS, a linha de Y (ambas em pontos).
+ */
+export const YUV = `#version 300 es
+precision highp float; precision highp int; uniform sampler2D t; uniform ivec2 uD; uniform int uW, uS; out vec4 o;
+vec3 at(int x,int y){ return texelFetch(t, ivec2(min(x,uD.x-1), min(y,uD.y-1)), 0).rgb; }
+const vec3 K=vec3(.2126,.7152,.0722);
+void main(){ int n=int(gl_FragCoord.y)*uW+int(gl_FragCoord.x), Y=uS*uD.y, C=uS/2, P=C*(uD.y/2); vec4 r;
+ if(n<Y){ int y=n/uS, x=(n-y*uS)*4; for(int i=0;i<4;i++) r[i]=(16.+219.*dot(at(x+i,y),K))/255.; o=r; return; }
+ n-=Y; bool v=n>=P; if(v) n-=P; int j=n/C, b=(n-j*C)*4, y=j*2;
+ for(int i=0;i<4;i++){ int x=(b+i)*2; vec3 c=(at(x,y)+at(x+1,y)+at(x,y+1)+at(x+1,y+1))*.25; float l=dot(c,K); r[i]=(128.+224.*(v?(c.r-l)/1.5748:(c.b-l)/1.8556))/255.; } o=r; }`
 export const COPY = HEAD + `uniform sampler2D t; uniform float uFlip; void main(){ o = texture(t, vec2(uv.x, mix(uv.y, 1.-uv.y, uFlip))); }`
 
 /** Recorte, mosaico, chroma key, correção de cor e filtro. */

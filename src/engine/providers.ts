@@ -40,7 +40,25 @@ class SeekDecoder {
   close() { this.input?.dispose() }
 }
 
-interface Slot { el: HTMLVideoElement; asset: string; key: number; want: number; /** segundo do quadro que está de fato na tela */ shown?: number; fallback?: SeekDecoder; used: number }
+const hdr = new Map<string, boolean | Promise<void>>()
+/** Descobre uma vez se o vídeo é HDR. */
+const isHdr = (a: Asset, done: () => void) => {
+  const v = hdr.get(a.id); if (typeof v === 'boolean') return v
+  if (!v) hdr.set(a.id, openInput(a).then(async i => { try { hdr.set(a.id, await (await i.getPrimaryVideoTrack())?.hasHighDynamicRange() ?? false) } finally { i.dispose() } }).catch(() => { hdr.set(a.id, false) }).then(done))
+  return false
+}
+/**
+ * HDR na tela comum: enviado direto à placa de vídeo, o navegador estoura as partes claras; passando por um canvas 2D ele
+ * comprime o brilho e preserva os detalhes. A exportação já passa por ali, então prévia e arquivo usam o mesmo caminho.
+ */
+class Flat {
+  private c = new OffscreenCanvas(2, 2); private g = this.c.getContext('2d')!; private key = -1
+  draw(el: HTMLVideoElement, key: number, max = 1280) {
+    if (key !== this.key) { const k = Math.min(1, max / Math.max(el.videoWidth, el.videoHeight)), w = Math.max(2, Math.round(el.videoWidth * k)), h = Math.max(2, Math.round(el.videoHeight * k)); if (this.c.width !== w || this.c.height !== h) { this.c.width = w; this.c.height = h } this.g.drawImage(el, 0, 0, w, h); this.key = key }
+    return this.c
+  }
+}
+interface Slot { el: HTMLVideoElement; a: Asset; flat?: Flat; asset: string; key: number; want: number; /** segundo do quadro que está de fato na tela */ shown?: number; fallback?: SeekDecoder; used: number }
 /** Quadros da prévia: elementos <video> (decodificação por hardware) sincronizados pelo relógio de áudio. */
 export class PreviewProvider implements FrameProvider {
   private slots = new Map<string, Slot>(); private images = new ImageCache(16); private playing = false
@@ -51,7 +69,7 @@ export class PreviewProvider implements FrameProvider {
     if (s) this.release(c.id)
     const el = document.createElement('video')
     el.muted = true; el.playsInline = true; el.preload = 'auto'; el.disablePictureInPicture = true
-    s = { el, asset: a.id, key: ++serial, want: -1, used: performance.now() }
+    s = { el, a, asset: a.id, key: ++serial, want: -1, used: performance.now() }
     const slot = s
     el.onerror = () => { slot.fallback ??= new SeekDecoder(a, this.changed); this.changed() }
     el.onloadeddata = el.onseeked = () => {
@@ -100,7 +118,8 @@ export class PreviewProvider implements FrameProvider {
     const s = this.slots.get(c.id); if (!s) return null
     if (s.fallback) { const f = s.fallback.last; return f ? { source: f.canvas, w: f.canvas.width, h: f.canvas.height, key: s.fallback.key, t: f.timestamp } : null }
     if (s.el.readyState < 2) return null
-    return { source: s.el, w: s.el.videoWidth, h: s.el.videoHeight, key: this.playing ? ++serial : s.key, t: this.playing ? s.shown ?? s.el.currentTime : s.want >= 0 ? s.want : s.el.currentTime }
+    const key = this.playing ? ++serial : s.key, bright = isHdr(s.a, () => { s.key = ++serial; this.changed() })
+    return { source: bright ? (s.flat ??= new Flat()).draw(s.el, key) : s.el, w: s.el.videoWidth, h: s.el.videoHeight, key, t: this.playing ? s.shown ?? s.el.currentTime : s.want >= 0 ? s.want : s.el.currentTime }
   }
   /** verdadeiro quando os quadros do instante atual já chegaram */
   settled(p: Project, t: number) {

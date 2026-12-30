@@ -1,8 +1,9 @@
 import type { Art, Asset, Clip, Project } from '../core/types'
 import { clipFromAsset, newClip, newEffect, style0, uid } from '../core/factory'
 import * as T from '../core/timeline'
-import { ACCEPT, importFile, kindOf, assetBlob, probe } from '../media/assets'
-import { deleteMedia, desktop, mediaWriter, openExport, saveBlob, saveMedia } from '../media/platform'
+import { ACCEPT, importFile, kindOf, assetBlob, assetExists, probe } from '../media/assets'
+import { deleteMedia, deliver, desktop, mediaWriter, openExport, openMedia, saveBlob, saveMedia, type ExportSink, type Ready } from '../media/platform'
+import { del, get, put } from '../media/db'
 import { applyPreset } from '../core/presets'
 import { artDef, artOf, drawArt, type ArtDef } from '../engine/art'
 import { decodeText, parseSrt, toSrt } from '../core/srt'
@@ -289,27 +290,48 @@ export async function captureFrame() {
   const b = await new Promise<Blob | null>(r => c.toBlob(r, 'image/png')); if (!b) return
   try { const r = await saveBlob(b, `${P().name} ${clock.t.toFixed(2).replace('.', '_')}s.png`, 'image/png'); toast(`Quadro salvo em ${r.where}`, 'ok', r) } catch (e) { if ((e as Error).name !== 'AbortError') toast((e as Error).message, 'erro') }
 }
+/** Leva o arquivo pronto ao destino. Se a cópia falhar, ele não se perde: dá para tentar de novo agora ou pela tela inicial. */
+async function handOver(sink: ExportSink, what: string) {
+  if (sink.ready) await put('kv', 'pendente', sink.ready)
+  const r = await runJob(`Salvando ${what}`, on => sink.finish(k => on('Copiando', k)))
+  if (r) { if (sink.ready) await del('kv', 'pendente'); return r }
+  toast(`O arquivo está pronto e guardado no aplicativo. Para salvar depois, volte à tela inicial.`, 'erro')
+}
+/** Arquivo que ficou pronto e não chegou à galeria. */
+export async function pendingExport() { const r = await get<Ready>('kv', 'pendente'); if (r && !(await openMedia(r.tmp).catch(() => null))) { await del('kv', 'pendente'); return } return r }
+export async function savePending(r: Ready) { const x = await runJob('Salvando o arquivo pronto', on => deliver(r, k => on('Copiando', k))); if (!x) return false; await del('kv', 'pendente'); toast(`Salvo em ${x.where}`, 'ok', x); return true }
+export async function dropPending(r: Ready) { await del('kv', 'pendente'); await deleteMedia(r.tmp) }
+
+/** Mídias que o projeto usa de verdade e que não foram encontradas. */
+async function lost(p: Project) {
+  const hidden = new Set(p.tracks.filter(t => t.hidden && t.kind !== 'audio').map(t => t.id)), used = new Set(p.clips.flatMap(c => [!(hidden.has(c.trackId) && c.muted) && c.assetId, c.denoise?.on && c.denoise.assetId, c.matte?.on && c.matte.assetId, c.lut?.assetId]))
+  const out: Asset[] = []; for (const a of p.assets) if (used.has(a.id) && !(await assetExists(a))) out.push(a); return out
+}
 export async function exportVideo(s: ExportSettings, srt: boolean): Promise<ExportStats | undefined> {
-  const p = P(), f = FORMATS.find(x => x.id === s.format)!; player.pause(); await flush(); await loadFonts(p); await loadLuts(p)
-  return runJob('Exportando', async (on, signal) => {
-    const sink = await openExport(p.name, f.ext, f.mime, k => on('Salvando na galeria', k)); if (!sink) throw new DOMException('', 'AbortError')
+  const p = P(), f = FORMATS.find(x => x.id === s.format)!; player.pause(); await flush()
+  const no = await lost(p); if (no.length) { st().set({ missing: no.map(a => a.id), sheet: null }); return void toast(`${no.length > 1 ? 'Faltam arquivos' : 'Falta um arquivo'} para exportar: ${no.slice(0, 3).map(a => `"${a.name}"`).join(', ')}${no.length > 3 ? ` e mais ${no.length - 3}` : ''}. Use Localizar ou exclua os clipes.`, 'erro') }
+  await loadFonts(p); await loadLuts(p); let sink: ExportSink | null = null
+  const stats = await runJob('Exportando', async (on, signal) => {
+    sink = await openExport(p.name, f.ext, f.mime); if (!sink) throw new DOMException('', 'AbortError')
     try {
       const t0 = performance.now()
-      const stats = await exportProject(p, s, sink.writable, (k, fps) => {
+      return await exportProject(p, s, sink.writable, (k, fps) => {
         const left = k > 0.02 ? (performance.now() - t0) / k * (1 - k) / 1000 : 0
         on(`${Math.round(k * 100)}%${fps ? ` · ${fps.toFixed(0)} quadros/s` : ''}${left > 1 ? ` · faltam ${left > 90 ? Math.ceil(left / 60) + ' min' : Math.ceil(left) + ' s'}` : ''}`, k)
       }, signal)
-      const r = await sink.finish()
-      toast(`Exportado em ${r.where}`, 'ok', r); if (srt) await exportSrt()
-      return stats
     } catch (e) { await sink.abort().catch(() => {}); throw e }
   })
+  if (!stats || !sink) return
+  const r = await handOver(sink, 'o vídeo'); if (r) toast(`Exportado em ${r.where}`, 'ok', r)
+  if (srt) await exportSrt()
+  return stats
 }
 /** Pacote .teku: projeto e mídias em um único arquivo, para backup ou outro aparelho. */
 export async function packProject(p: Project) {
   const { ZipWriter, BlobReader, TextReader, configure } = await import('@zip.js/zip.js'); configure({ useWebWorkers: false })
-  await runJob('Exportando projeto', async (on, signal) => {
-    const sink = await openExport(p.name, 'teku', 'application/zip', k => on('Salvando', k)); if (!sink) throw new DOMException('', 'AbortError')
+  let sink: ExportSink | null = null
+  const done = await runJob('Exportando projeto', async (on, signal) => {
+    sink = await openExport(p.name, 'teku', 'application/zip'); if (!sink) throw new DOMException('', 'AbortError')
     const w = sink.writable.getWriter(); let pos = 0
     try {
       const z = new ZipWriter(new WritableStream<Uint8Array>({ write: async d => { await w.write({ type: 'write', data: d as Uint8Array<ArrayBuffer>, position: pos }); pos += d.byteLength } }), { level: 0, signal })
@@ -317,9 +339,11 @@ export async function packProject(p: Project) {
       const assets = p.assets.filter(a => used.has(a.id)), out: Project = { ...p, assets: assets.map(a => ({ ...a, storage: 'app', path: `${a.id}.${(a.path!.split('.').pop() ?? 'bin').toLowerCase()}` })) }
       await z.add('projeto.json', new TextReader(JSON.stringify(out)))
       for (const [i, a] of assets.entries()) await z.add(`media/${out.assets[i].path}`, new BlobReader(await assetBlob(a)), { onprogress: async (n: number, m: number) => on(a.name, (i + n / m) / assets.length) })
-      await z.close(); await w.close().catch(() => {}); const r = await sink.finish(); toast(`Projeto salvo em ${r.where}`, 'ok', r)
+      await z.close(); await w.close().catch(() => {}); return true
     } catch (e) { await sink.abort().catch(() => {}); throw e }
   })
+  if (!done || !sink) return
+  const r = await handOver(sink, 'o projeto'); if (r) toast(`Projeto salvo em ${r.where}`, 'ok', r)
 }
 export async function unpackProject(f: File): Promise<Project | undefined> {
   const { ZipReader, BlobReader, TextWriter, configure } = await import('@zip.js/zip.js'); configure({ useWebWorkers: false })
