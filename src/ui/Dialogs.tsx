@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Captions, Check, CircleStop, FolderOpen, LayoutTemplate, Mic, Share2, Upload, X } from 'lucide-react'
+import { Captions, Check, CircleStop, FolderOpen, LayoutTemplate, Mic, Share2, Trash2, Upload, X } from 'lucide-react'
 import * as T from '../core/timeline'
 import { newClip } from '../core/factory'
 import { LANGS, MODELS } from '../ai/captions'
@@ -7,14 +7,14 @@ import type { Grouping } from '../ai/segment'
 import { PRESETS } from '../core/presets'
 import { canExport, exportSize, FORMATS, QUALITIES, RESOLUTIONS, suggestBitrate, type ExportSettings } from '../engine/exporter'
 import { importFile } from '../media/assets'
-import { clock, commit, dropToast, player, runJob, st, useStore } from './store'
+import { clock, commit, dropToast, player, runJob, st, useStore, toast } from './store'
 import * as A from './actions'
 import { About, Keys, Prefs } from './About'
 import { Side } from './Side'
 import { FxSheet } from './Gallery'
 import { ArtSheet, SaveTemplate, SoundSheet } from './Create'
 import { setPrefs, usePrefs } from './prefs'
-import { Chips, Color, Modal, Row, Seg, Slider, time, Toggle } from './widgets'
+import { num, Chips, Color, Modal, Row, Seg, Slider, time, Toggle } from './widgets'
 
 const close = () => st().set({ sheet: null })
 export function Sheets() {
@@ -32,7 +32,7 @@ function CaptionDialog() {
     <Row label="Ouvir"><Seg value={src} options={can ? [['clip', 'Clipe selecionado'], ['all', 'Projeto inteiro']] : [['all', 'Projeto inteiro']]} onChange={setSrc} /></Row>
     <Row label="Idioma falado"><select value={lang} onChange={e => setLang(e.target.value)} aria-label="Idioma falado">{LANGS.map(([v, n]) => <option key={v} value={v}>{n}</option>)}</select></Row>
     <Row label="Tamanho"><Seg value={g} options={[['frases', 'Frases'], ['curtas', 'Até 4 palavras'], ['palavra', 'Uma a uma']]} onChange={setG} /></Row>
-    <Row label="Reconhecimento"><Seg value={model} options={MODELS.map(m => [m.id, m.name] as const)} onChange={setModel} /></Row><p className="hint">{MODELS.find(m => m.id === model)!.note}</p>
+    <Row label="Reconhecimento"><Seg value={model} options={MODELS.map(m => [m.id, m.name] as const)} onChange={setModel} /></Row><p className="hint">{MODELS.find(m => m.id === model)!.note}</p>{model !== MODELS[0].id && ((navigator as { deviceMemory?: number }).deviceMemory ?? 8) < 4 && <p className="warn">Este aparelho tem pouca memória. O modo Preciso pode não terminar; o Rápido é o recomendado aqui.</p>}
     <h3>Aparência</h3><Chips items={PRESETS.map(x => [x.id, x.name] as const)} value={preset} onPick={setPreset} />
     {caps && <Toggle label="Substituir legendas que já existem neste trecho" on={rep} onChange={setRep} />}
     <footer><button className="btn" onClick={() => void A.pickFiles('.srt,.vtt', false).then(([f]) => { if (f) { close(); void A.importSrt(f) } })}>Importar SRT</button><button className="btn" onClick={() => { close(); A.addCaption() }}>Escrever à mão</button>
@@ -42,7 +42,7 @@ function CaptionDialog() {
 
 function Record() {
   const [state, setState] = useState<'idle' | 'on' | 'saving'>('idle'), [lvl, setLvl] = useState(0), [sec, setSec] = useState(0), [hear, setHear] = useState(false), [err, setErr] = useState('')
-  const rec = useRef<{ r: MediaRecorder; s: MediaStream; ctx: AudioContext; raf: number } | null>(null)
+  const drop = useRef(false), rec = useRef<{ r: MediaRecorder; s: MediaStream; ctx: AudioContext; raf: number } | null>(null)
   const kill = () => { const x = rec.current; if (!x) return; cancelAnimationFrame(x.raf); x.s.getTracks().forEach(t => t.stop()); void x.ctx.close(); rec.current = null; player.pause(); player.setMonitor(1) }
   useEffect(() => kill, [])
   const start = async () => {
@@ -55,19 +55,26 @@ function Record() {
       const tick = () => { an.getFloatTimeDomainData(buf); setLvl(Math.min(1, Math.max(...buf.map(Math.abs)) * 1.4)); if (t0) setSec((performance.now() - t0) / 1000); if (rec.current) rec.current.raf = requestAnimationFrame(tick) }
       rec.current = { r, s, ctx, raf: 0 }; tick()
       r.ondataavailable = e => { if (e.data.size) chunks.push(e.data) }
+      let began = 0, sync: number | null = null; r.onstart = () => { began = performance.now() }
+      const track = s.getAudioTracks()[0], inLag = (track?.getSettings() as { latency?: number })?.latency ?? 0
       r.onstop = async () => {
-        kill(); setState('saving'); const n = st().project!.assets.filter(a => a.name.startsWith('Narração')).length + 1, ext = r.mimeType.includes('mp4') ? 'm4a' : 'webm'
+        // a voz foi dita sobre o que se via e ouvia: desconta o que foi gravado antes do play e o atraso do microfone
+        const skip = Math.min(3, Math.max(0, sync === null || !began ? 0 : (sync - began) / 1000 + inLag + (heard ? player.outLag : 0)))
+        kill(); if (drop.current) { drop.current = false; close(); toast('Gravação descartada.'); return }
+        setState('saving'); const n = st().project!.assets.filter(a => a.name.startsWith('Narração')).length + 1, ext = r.mimeType.includes('mp4') ? 'm4a' : 'webm'
         close()
         const a = await runJob('Salvando narração', on => importFile(new File(chunks, `Narração ${n}.${ext}`, { type: `audio/${ext === 'm4a' ? 'mp4' : ext}` }), k => on('Salvando', k))); if (!a) return
-        let id = ''; commit(p => { p.assets.push(a); id = T.addLayer(p, newClip('audio', { assetId: a.id, name: a.name, dur: a.dur }), at) }); A.select(id); player.seek(at)
+        let id = ''; commit(p => { p.assets.push(a); id = T.addLayer(p, newClip('audio', { assetId: a.id, name: a.name, in: skip < a.dur - 0.1 ? skip : 0, dur: a.dur - (skip < a.dur - 0.1 ? skip : 0) }), at) }); A.select(id); player.seek(at)
       }
-      await player.play(); player.setMonitor(hear ? 1 : 0); r.start(500); t0 = performance.now(); setState('on')
+      const heard = hear; r.start(500); await player.play(); player.setMonitor(hear ? 1 : 0); t0 = performance.now(); setState('on')
+      for (let i = 0; i < 60 && sync === null && player.playing; i++) { sync = player.soundAt(); if (sync === null) await new Promise(q => setTimeout(q, 25)) }
     } catch (e) { kill(); setErr((e as Error).name === 'NotAllowedError' ? 'O microfone está bloqueado. Libere a permissão de microfone para o TEKU EDITOR nas configurações do sistema.' : (e as Error).name === 'NotFoundError' ? 'Nenhum microfone foi encontrado.' : `Não foi possível gravar: ${(e as Error).message}`) }
   }
   return <Modal title="Gravar narração" onClose={() => { if (state === 'on') rec.current?.r.stop(); else close() }}>
     <div className="rec"><div className="rec-m"><i style={{ width: `${lvl * 100}%` }} /></div><strong>{time(sec, 1)}</strong>
       <button className={`rec-b ${state}`} disabled={state === 'saving'} aria-label={state === 'on' ? 'Parar gravação' : 'Começar a gravar'} onClick={() => state === 'on' ? rec.current?.r.stop() : void start()}>{state === 'on' ? <CircleStop /> : <Mic />}</button>
       <p className="hint">{state === 'on' ? 'Gravando. Toque para parar.' : `A gravação entra em ${time(clock.t, 1)}, junto com a reprodução do vídeo.`}</p></div>
+    {state === 'on' && <button className="btn" onClick={() => { drop.current = true; rec.current?.r.stop() }}><Trash2 />Descartar e fechar</button>}
     {err && <p className="warn">{err}</p>}<Toggle label="Ouvir o projeto enquanto grava (use fones)" on={hear} onChange={setHear} />
   </Modal>
 }
@@ -81,7 +88,7 @@ function Settings() {
     <Row label="Quadros por segundo"><Seg value={p.fps} options={[24, 25, 30, 50, 60].map(f => [f, String(f)] as const)} onChange={f => commit(d => { d.fps = f })} /></Row>
     <Row label="Fundo do vídeo"><Seg value={p.bg.mode} options={[['color', 'Cor'], ['blur', 'Vídeo desfocado']]} onChange={m => commit(d => { d.bg.mode = m })} /></Row>
     {p.bg.mode === 'color' && <Color label="Cor do fundo" value={p.bg.color} onChange={c => commit(d => { d.bg.color = c }, 'bg')} />}
-    <Slider label="Duração das fotos (s)" value={p.imageDur} def={4} min={0.5} max={15} step={0.5} fmt={v => v.toFixed(1)} onChange={v => commit(d => { d.imageDur = v }, 'im')} />
+    <Slider label="Duração das fotos (s)" value={p.imageDur} def={4} min={0.5} max={15} step={0.5} fmt={v => num(v, 1)} onChange={v => commit(d => { d.imageDur = v }, 'im')} />
     <Toggle label="Camadas e sons acompanham o vídeo quando ele muda de lugar" on={p.anchor} onChange={v => commit(d => { d.anchor = v })} />
     <button className="btn" onClick={() => st().set({ sheet: 'template' })}><LayoutTemplate />Salvar como modelo</button>
     <footer><button className="btn" onClick={() => st().set({ sheet: 'about' })}>Sobre</button><button className="btn" onClick={() => st().set({ sheet: 'prefs' })}>Preferências do aplicativo</button></footer>
@@ -96,8 +103,10 @@ export const TARGETS = [
 ] as const
 function Export() {
   const p = useStore(s => s.project)!, [f, setF] = useState('mp4'), [res, setRes] = useState(1080), [fps, setFps] = useState(p.fps), [q, setQ] = useState('high'), [mb, setMb] = useState<number | null>(null), [abr, setAbr] = useState(192), [tgt, setTgt] = useState(''), mine = usePrefs(x => x.exports)
+  const one = useStore(x => x.sel), many = useStore(x => x.multi), pickd = (many.length ? many : one ? [one] : []).map(id => T.getClip(p, id)!).filter(Boolean), here = clock.t, [part, setPart] = useState<'all' | 'sel' | 'from' | 'to'>('all')
+  const all = T.projectDur(p), range: [number, number] | undefined = part === 'sel' && pickd.length ? [Math.min(...pickd.map(c => c.start)), Math.max(...pickd.map(T.end))] : part === 'from' ? [here, all] : part === 'to' ? [0, here] : undefined
   const caps = p.clips.some(c => c.caption), [burn, setBurn] = useState(true), [srt, setSrt] = useState(false), [ok, setOk] = useState<boolean | null>(null), [bad, setBad] = useState<string[]>([])
-  const fmt = FORMATS.find(x => x.id === f)!, dur = T.projectDur(p), bitrate = mb ? mb * 1e6 : suggestBitrate(p, res, fps, q, f), [w, h] = exportSize(p, res), s: ExportSettings = { format: f, res, fps, bitrate, captions: burn, abr }
+  const fmt = FORMATS.find(x => x.id === f)!, dur = range ? range[1] - range[0] : all, bitrate = mb ? mb * 1e6 : suggestBitrate(p, res, fps, q, f), [w, h] = exportSize(p, res), s: ExportSettings = { format: f, res, fps, bitrate, captions: burn, abr, ...(range ? { range } : {}) }
   const T0 = TARGETS.find(x => x.id === tgt), off = T0 && T0.r > 0 && Math.abs(p.w / p.h - T0.r) > 0.02
   const pick = (id: string) => { const t = TARGETS.find(x => x.id === id); setTgt(id); if (t) { setF(v => bad.includes('mp4') ? v : 'mp4'); setRes(t.res); setQ(t.q); setMb(null); setAbr(t.q === 'low' ? 128 : 192); return } const m = mine.find(x => 'm:' + x.name === id)?.s; if (m) { setF(bad.includes(m.format) ? f : m.format); setRes(m.res); setFps(m.fps); setMb(m.bitrate / 1e6); setAbr(m.abr ?? 192) } }
   useEffect(() => { let live = true; setOk(null); void canExport(p, s).then(v => live && setOk(v)); return () => { live = false } }, [f, res, fps, bitrate])
@@ -110,8 +119,9 @@ function Export() {
     {fmt.video && <><Row label="Resolução"><Seg value={res} options={RESOLUTIONS.map(([n, r]) => [r as number, n] as const)} onChange={setRes} /></Row>
       <Row label="Quadros por segundo"><Seg value={fps} options={[...new Set([24, 25, 30, 50, 60, p.fps])].sort((a, b) => a - b).map(x => [x, String(x)] as const)} onChange={setFps} /></Row>
       <Row label="Qualidade"><Seg value={mb ? '' : q} options={QUALITIES.map(x => [x[0], x[1]] as const)} onChange={v => { setQ(v); setMb(null) }} /></Row>
-      <Slider label="Taxa de bits (Mbps)" value={bitrate / 1e6} def={suggestBitrate(p, res, fps, q, f) / 1e6} min={0.5} max={120} step={0.5} fmt={v => v.toFixed(1)} onChange={setMb} /></>}
+      <Slider label="Taxa de bits (Mbps)" value={bitrate / 1e6} def={suggestBitrate(p, res, fps, q, f) / 1e6} min={0.5} max={120} step={0.5} fmt={v => num(v, 1)} onChange={setMb} /></>}
     {f !== 'wav' && <Row label="Qualidade do som (kbps)"><Seg value={abr} options={[96, 128, 160, 192].map(x => [x, String(x)] as const)} onChange={setAbr} /></Row>}
+    {all > 0 && <Row label="Trecho"><Seg value={part} options={[['all', 'Tudo'], ...(pickd.length ? [['sel', pickd.length > 1 ? 'Clipes selecionados' : 'Clipe selecionado'] as const] : []), ...(here > 0.05 && here < all - 0.05 ? [['to', `Até ${time(here)}`] as const, ['from', `Desde ${time(here)}`] as const] : [])]} onChange={setPart} /></Row>}
     {caps && <>{fmt.video && <Toggle label="Legendas dentro do vídeo" on={burn} onChange={setBurn} />}<Toggle label="Salvar também um arquivo SRT" on={srt} onChange={setSrt} /></>}
     <p className="sum">{fmt.video && <><b>{w} × {h}</b> · </>}{time(dur)} · cerca de {size < 1 ? '1' : Math.round(size)} MB</p>
     {ok === false && <p className="warn">Este aparelho não codifica {fmt.name} em {w} × {h} a {fps} quadros. Escolha uma resolução menor ou outro formato.</p>}

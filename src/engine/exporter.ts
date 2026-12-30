@@ -22,7 +22,7 @@ export const FORMATS: FormatDef[] = [
 ]
 export const RESOLUTIONS = [['480p', 480], ['720p', 720], ['1080p', 1080], ['2K', 1440], ['4K', 2160]] as const
 export const QUALITIES = [['low', 'Leve', 0.05], ['mid', 'Boa', 0.09], ['high', 'Alta', 0.15], ['max', 'Máxima', 0.25]] as const
-export interface ExportSettings { format: string; res: number; fps: number; bitrate: number; captions: boolean; abr?: number; range?: [number, number] }
+export interface ExportSettings { format: string; res: number; fps: number; bitrate: number; captions: boolean; abr?: number; /** só este trecho da linha do tempo, em segundos */ range?: [number, number] }
 
 export function exportSize(p: Project, res: number): [number, number] {
   const k = res / Math.min(p.w, p.h), ev = (x: number) => Math.max(2, Math.round(x * k / 2) * 2)
@@ -52,7 +52,8 @@ export interface ExportStats { frames: number; seconds: number; hw: boolean; w: 
 
 export async function exportProject(src: Project, s: ExportSettings, writable: WritableStream<StreamTargetChunk>, onProgress: (k: number, fps: number) => void, signal: AbortSignal): Promise<ExportStats> {
   const p: Project = s.captions ? src : { ...src, clips: src.clips.filter(c => !c.caption) }
-  const f = FORMATS.find(x => x.id === s.format)!, dur = projectDur(p)
+  const f = FORMATS.find(x => x.id === s.format)!, full = projectDur(p), from = Math.min(full, Math.max(0, s.range?.[0] ?? 0)), dur = Math.min(full, s.range?.[1] ?? full) - from
+  if (full > 0 && dur <= 0.01) throw new Error('O trecho escolhido está vazio.')
   if (dur <= 0) throw new Error('A linha do tempo está vazia.')
   await ensureAudioEncoders()
   const [W, H] = exportSize(p, s.res), began = performance.now()
@@ -70,7 +71,7 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
       comp = new Compositor(canvas, true)
       vs = new VideoSampleSource({ codec: f.video, bitrate: s.bitrate, keyFrameInterval: 2, hardwareAcceleration: accel, latencyMode: 'quality' })
       output.addVideoTrack(vs, { frameRate: s.fps })
-      prov = new ExportProvider(p, Array.from({ length: total }, (_, i) => i / s.fps), W, H)
+      prov = new ExportProvider(p, Array.from({ length: total }, (_, i) => from + i / s.fps), W, H)
       if (!p.clips.some(isVisual) ) throw new Error('Não há imagem na linha do tempo. Escolha um formato só de áudio.')
     }
     const sound = !f.video || p.clips.some(c => isTimed(c) && !c.muted && hasAudio(p, c) && !p.tracks.find(t => t.id === c.trackId)?.muted)
@@ -83,11 +84,11 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
     }
     output.setMetadataTags({ title: p.name })
     await output.start()
-    const samples = Math.round(dur * SR); let apos = 0
+    const samples = Math.round(dur * SR), first = Math.round(from * SR); let apos = 0
     const audioTo = async (end: number) => {
       while (as && apos < end) {
         const n = Math.min(24000, samples - apos); if (n <= 0) return
-        const [l, r] = await mixer.render(p, apos, n)
+        const [l, r] = await mixer.render(p, first + apos, n)
         if (audioErr) throw audioErr
         const data = new Float32Array(n * 2); data.set(l); data.set(r, n)
         const smp = new AudioSample({ data, format: 'f32-planar', numberOfChannels: 2, sampleRate: SR, timestamp: apos / SR })
@@ -105,9 +106,9 @@ export async function exportProject(src: Project, s: ExportSettings, writable: W
     if (vs && comp && prov) for (let i = 0; i < total; i++) {
       signal.throwIfAborted()
       const t = i / s.fps
-      await prov.prepare(t)
+      await prov.prepare(from + t)
       if (comp.lost) throw new Error('A placa de vídeo interrompeu a renderização. Tente novamente com resolução menor.')
-      comp.render(p, t, prov)
+      comp.render(p, from + t, prov)
       line.push({ q: comp.pack(), t }); if (line.length > 2 || i === total - 1) await send()
       await audioTo(Math.min(samples, Math.round((t + 0.5) * SR)))
       if (i % 5 === 0) { onProgress((i + 1) / total, (i + 1) / ((performance.now() - began) / 1000)); if (i % 30 === 0) await new Promise(r => setTimeout(r)) }

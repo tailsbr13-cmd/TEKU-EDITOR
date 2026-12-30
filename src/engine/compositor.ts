@@ -1,5 +1,5 @@
 import type { Clip, Project, Transform } from '../core/types'
-import { end, sourceTime, transformAt, getAsset } from '../core/timeline'
+import { end, live, sourceTime, transformAt, getAsset } from '../core/timeline'
 import { animAt, BLENDS, FILTERS } from './looks'
 import { rasterText } from './text'
 import { curveTable, luts } from './color'
@@ -241,7 +241,7 @@ export class Compositor {
     const n = SH.fxIndex(e.id), pr = n < 0 ? null : this.lib('fx-' + n, () => SH.branch(SH.EFFECT, n)); if (!pr) return
     this.target(acc, W, H); gl.disable(gl.BLEND); const u = pr.u
     this.bind(0, src.tex, u.t); this.bind(1, bl, u.bl)
-    const [k, T] = onBeat(e, lt); gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.ar, W / H); gl.uniform2f(u.px, 1 / W, 1 / H)
+    const [k, T] = onBeat(e, e.beats ? lt : lt + (c.phase ?? 0)); gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.ar, W / H); gl.uniform2f(u.px, 1 / W, 1 / H)
     this.region(u, c, an, tf)
     this.quad(pr, W, H)
   }
@@ -249,7 +249,7 @@ export class Compositor {
   /** Quadros anteriores dos efeitos de rastro. `ta` é o quadro que serve de passado, `tb` o último desenhado. */
   private hist = new Map<string, { ta: number; tb: number; flip: boolean; used: number; key: string }>()
   private libFx(f: Fx, c: Clip, t: number, src: Fbo, acc: Fbo, W: number, H: number, an: ReturnType<typeof animAt>, tf: Transform) {
-    const gl = this.gl, e = c.effect!, lt = t - c.start, m = Math.min(W, H); let [k, T] = onBeat(e, lt, f)
+    const gl = this.gl, e = c.effect!, lt = t - c.start, m = Math.min(W, H); const from = c.start - (c.phase ?? 0); let [k, T] = onBeat(e, e.beats ? lt : t - from, f)
     if (!this.lib('fx:' + f.id, () => fxShader(SH.HEAD, f))) return
     let bl = src.tex
     if (f.blur) {
@@ -262,12 +262,12 @@ export class Compositor {
       const key = `${W}x${H}${e.id}`; h = this.hist.get(c.id) ?? null; if (!h || h.key !== key) this.hist.set(c.id, (h = { ta: NaN, tb: NaN, flip: false, used: 0, key }))
       if (!(Math.abs(t - h.tb) <= 1e-6)) { if (t > h.tb && t - h.tb < 0.3) { h.ta = h.tb; h.flip = !h.flip } else h.ta = NaN; h.tb = t }
       h.used = this.tick; const dt = t - h.ta
-      if (dt > 0) { if (f.hist === 'rastro') hd = Math.pow(0.7 + 0.27 * k, dt * 30); else { const n = 16 - 12 * k, z = (x: number) => Math.floor(Math.max(0, x - c.start) * n * e.speed + 1e-4); hd = z(t) === z(h.ta) ? 1 : 0 } }
+      if (dt > 0) { if (f.hist === 'rastro') hd = Math.pow(0.7 + 0.27 * k, dt * 30); else { const n = 16 - 12 * k, z = (x: number) => Math.floor(Math.max(0, x - from) * n * e.speed + 1e-4); hd = z(t) === z(h.ta) ? 1 : 0 } }
     }
     const past = h && this.fbo(`h${h.flip ? 0 : 1}${c.id}`, W, H), now = h && this.fbo(`h${h.flip ? 1 : 0}${c.id}`, W, H)
     this.target(acc, W, H); gl.disable(gl.BLEND); const pr = this.lib('fx:' + f.id, () => '')!, u = pr.u
     this.bind(0, src.tex, u.t); if (u.bl) this.bind(1, bl, u.bl); if (u.hs) this.bind(2, past!.tex, u.hs)
-    gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.P, Math.min(1, Math.max(0, lt / c.dur))); gl.uniform1f(u.ar, W / H); gl.uniform1f(u.V, e.v ?? f.knob?.def ?? 0); gl.uniform1f(u.hd, hd); gl.uniform2f(u.px, 1 / W, 1 / H)
+    gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.P, Math.min(1, Math.max(0, (t - from) / (c.total ?? c.dur)))); gl.uniform1f(u.ar, W / H); gl.uniform1f(u.V, e.v ?? f.knob?.def ?? 0); gl.uniform1f(u.hd, hd); gl.uniform2f(u.px, 1 / W, 1 / H)
     if (u.c1) gl.uniform3fv(u.c1, rgb(e.c1 ?? f.colors?.[0] ?? '#ffffff')); if (u.c2) gl.uniform3fv(u.c2, rgb(e.c2 ?? f.colors?.[1] ?? '#ffffff'))
     this.region(u, c, an, tf); this.quad(pr, W, H)
     if (now) this.copy(acc.tex, now, W, H)
@@ -285,7 +285,7 @@ export class Compositor {
     const on = (c: Clip) => t >= c.start - 1e-6 && t < end(c) - 1e-6
     p.tracks.forEach((tr, i) => {
       if (tr.hidden || tr.kind === 'audio') return
-      const cs = p.clips.filter(c => c.trackId === tr.id && on(c))
+      const cs = p.clips.filter(c => c.trackId === tr.id && on(c)).map(c => live(c, t - c.start))
       if (i === 0 && cs.length > 1 && cs[1].trans) {
         const [x, y] = cs.slice(-2), A = this.fbo('ta', W, H), B = this.fbo('tb', W, H)
         this.clear(A, p.bg.color); this.layer(p, x, t, A, W, H, fp, true)

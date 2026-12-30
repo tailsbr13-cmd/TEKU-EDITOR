@@ -13,6 +13,7 @@ export const COMMANDS: Command[] = [
   { id: 'trimL', name: 'Aparar início até aqui', key: 'Q', run: () => A.trimTo('l') }, { id: 'trimR', name: 'Aparar fim até aqui', key: 'W', run: () => A.trimTo('r') },
   { id: 'del', name: 'Excluir clipe', key: 'Delete', run: A.remove }, { id: 'dup', name: 'Duplicar', key: 'Ctrl+D', run: A.duplicate },
   { id: 'copy', name: 'Copiar', key: 'Ctrl+C', run: A.copy }, { id: 'cut', name: 'Recortar', key: 'Ctrl+X', run: A.cut }, { id: 'paste', name: 'Colar aqui', key: 'Ctrl+V', run: A.paste },
+  { id: 'copyL', name: 'Copiar ajustes do clipe', key: 'Ctrl+Alt+C', run: A.copyLook }, { id: 'pasteL', name: 'Colar ajustes (cor, máscara, animação e som)', key: 'Ctrl+Alt+V', run: () => { if (A.ids().length) A.pasteLook(A.ids(), A.lookParts().filter(x => x !== 'pos' && x !== 'vel')) } },
   { id: 'all', name: 'Selecionar tudo', key: 'Ctrl+A', run: A.selectAll }, { id: 'after', name: 'Selecionar daqui em diante', key: 'Shift+A', run: A.selectAfter },
   { id: 'undo', name: 'Desfazer', key: 'Ctrl+Z', run: undo }, { id: 'redo', name: 'Refazer', key: 'Ctrl+Y', run: redo },
   { id: 'prev', name: 'Um quadro para trás', key: '←', run: () => step(-f()) }, { id: 'next', name: 'Um quadro para a frente', key: '→', run: () => step(f()) },

@@ -63,7 +63,7 @@ export function animAt(c: Clip, t: number): AnimState {
   if (c.animIn.id !== 'none' && t < di) apply(c.animIn.id, Math.max(0, t / di))
   if (c.animOut.id !== 'none' && t > c.dur - dO) apply(c.animOut.id, Math.max(0, (c.dur - t) / dO))
   if (c.animLoop.id !== 'none') {
-    const w = 2 * Math.PI * t / Math.max(.1, c.animLoop.dur), s = Math.sin(w)
+    t += c.phase ?? 0; const w = 2 * Math.PI * t / Math.max(.1, c.animLoop.dur), s = Math.sin(w)
     switch (c.animLoop.id) {
       case 'pulse': o.s *= 1 + .07 * s; break
       case 'float': o.dy += .018 * s; break

@@ -1,4 +1,4 @@
-import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, UrlSource } from 'mediabunny'
+import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, EncodedPacketSink, Input, UrlSource, type InputVideoTrack } from 'mediabunny'
 import type { Asset, Project } from '../core/types'
 import { uid } from '../core/factory'
 import { deleteMedia, desktop, desktopUrl, onDesktop, listMedia, mediaUrl, openMedia, saveMedia, unsaved, type Ready } from './platform'
@@ -82,7 +82,7 @@ export async function probe(a: Asset) {
     if (v && a.kind === 'video') {
       if (!(await v.canDecode()) && !(await nativePlays(a))) throw new UnsupportedMedia(`O formato de vídeo de "${a.name}" não é suportado neste aparelho.`)
       a.w = await v.getDisplayWidth(); a.h = await v.getDisplayHeight()
-      a.dur = await v.computeDuration()
+      a.dur = await v.computeDuration(); await intact(a, v)
       a.fps = Math.round((await v.computePacketStats(120)).averagePacketRate * 100) / 100
     } else {
       if (!a.hasAudio) throw new UnsupportedMedia(`O áudio de "${a.name}" não é suportado neste aparelho.`)
@@ -90,6 +90,15 @@ export async function probe(a: Asset) {
     }
     if (!(a.dur > 0.02)) throw new UnsupportedMedia(`"${a.name}" está vazio ou corrompido.`)
   } finally { input.dispose() }
+}
+/** Cópia interrompida: o arquivo promete mais vídeo do que tem. Acha até onde dá para ler e usa só essa parte. */
+async function intact(a: Asset, v: InputVideoTrack) {
+  const sink = new EncodedPacketSink(v), reads = async (t: number) => { try { const p = await sink.getPacket(t); return !!p && p.data.byteLength > 0 } catch { return false } }
+  const said = await v.getDurationFromMetadata().catch(() => null) ?? a.dur; if (said > a.dur + 0.5 && said > a.dur * 1.03) a.cut = true
+  if (a.dur < 0.2 || await reads(a.dur)) return
+  let lo = 0, hi = a.dur; if (!(await reads(0))) throw new UnsupportedMedia(`"${a.name}" está incompleto ou corrompido.`)
+  while (hi - lo > 0.05) { const m = (lo + hi) / 2; if (await reads(m)) lo = m; else hi = m }
+  a.dur = Math.max(0.1, lo); a.cut = true
 }
 async function nativePlays(a: Asset) {
   const v = document.createElement('video'); v.preload = 'metadata'; v.src = await assetUrl(a)

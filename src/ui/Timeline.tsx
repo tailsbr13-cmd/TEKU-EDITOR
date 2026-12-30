@@ -6,8 +6,8 @@ import { newTrack } from '../core/factory'
 import { beatsOf } from '../core/rhythm'
 import { getVisuals, onVisuals } from '../media/assets'
 import { clock, commit, endGesture, player, st, useStore } from './store'
-import { captionNote, denoise, select, toggleSelect } from './actions'
-import { time } from './widgets'
+import { captionNote, denoise, matesOf, pick, select, selectMany, stepClip, toggleSelect } from './actions'
+import { num, time } from './widgets'
 import { onTheme } from './prefs'
 
 export const COLORS: Record<Track['kind'], string> = { main: '#29b6ff', layer: '#5f8bff', text: '#e86bff', effect: '#a36bff', audio: '#2fd6c3' }
@@ -63,9 +63,9 @@ export function Timeline() {
     const c = id ? T.getClip(p, id) : undefined, locked = !!c && !!p.tracks.find(t => t.id === c.trackId)?.locked
     let mode: 'idle' | 'scroll' | 'move' | 'trim' = edge && c && !locked ? 'trim' : 'idle', lx = x0, vx = 0, lt = performance.now()
     let last = { x: x0, y: y0 }, auto = 0
-    const wasPlaying = player.playing, group = st().multi, inGroup = !!c && group.includes(c.id), adding = !!c && (e.ctrlKey || e.metaKey || e.shiftKey || st().picking), grpMain = inGroup && T.isMain(p, c!)
+    const wasPlaying = player.playing, mates = c ? matesOf(c.id) : [], group = st().multi.length ? st().multi : mates, inGroup = !!c && group.includes(c.id), whole = () => { if (inGroup && !st().multi.length) selectMany(group) }, adding = !!c && (e.ctrlKey || e.metaKey || e.shiftKey || st().picking), grpMain = inGroup && T.isMain(p, c!)
     const grab = c ? (x0 - r.left - cx) / pps + t0 - c.start : 0, dur0 = c?.dur ?? 0
-    const press = touch && c && !edge && !locked ? window.setTimeout(() => { if (mode === 'idle') { mode = 'move'; navigator.vibrate?.(15); if (!inGroup) select(c.id); step() } }, 280) : 0
+    const press = touch && c && !edge && !locked ? window.setTimeout(() => { if (mode === 'idle') { mode = 'move'; navigator.vibrate?.(15); if (!inGroup) select(c.id); else whole(); step() } }, 280) : 0
     const candidates = (skip: string): number[] => [0, clock.t, ...(st().project!.markers ?? []).map(m => m.t), ...st().project!.clips.filter(o => o.id !== skip && T.isTimed(o)).flatMap(o => beatsOf(st().project!, o)), ...st().project!.clips.filter(o => o.id !== skip && !(inGroup && group.includes(o.id))).flatMap(o => [o.start, T.end(o)])]
     // ao aparar, os ímãs são os do começo do gesto: as bordas que se movem junto não podem prender o dedo
     const fixed = edge && c ? candidates(c.id) : [], was = p
@@ -98,7 +98,7 @@ export function Timeline() {
       if (pinch.current) { if (ptr.current.size >= 2) { const [a, b] = [...ptr.current.values()]; zoom(pinch.current.pps * Math.hypot(a.x - b.x, a.y - b.y) / pinch.current.d) } return }
       if (ev.pointerId !== e.pointerId) return
       const dx = ev.clientX - x0, dy = ev.clientY - y0; last = { x: ev.clientX, y: ev.clientY }
-      if (mode === 'idle' && Math.hypot(dx, dy) > (touch ? 8 : 4)) { clearTimeout(press); mode = c && !touch && !locked ? 'move' : 'scroll'; if (mode === 'scroll') player.pause(); else if (!inGroup) select(c!.id) }
+      if (mode === 'idle' && Math.hypot(dx, dy) > (touch ? 8 : 4)) { clearTimeout(press); mode = c && !touch && !locked ? 'move' : 'scroll'; if (mode === 'scroll') player.pause(); else if (!inGroup) select(c!.id); else if (mode === 'move') whole() }
       if (mode === 'scroll') {
         const now = performance.now(); vx = 0.7 * vx + 0.3 * (ev.clientX - lx) / Math.max(1, now - lt); lx = ev.clientX; lt = now
         sy.current = s0 - dy; player.seek(t0 - dx / pps); paint.current()
@@ -125,7 +125,7 @@ export function Timeline() {
       if (mode === 'trim') { endGesture(); captionNote(was) }
       if (mode === 'idle' && ev.type === 'pointerup' && !pinch.current) {
         if (c && adding) toggleSelect(c.id)
-        else if (c) select(c.id, st().sel === c.id ? st().tool : null)
+        else if (c) pick(c.id)
         else { const x = ev.clientX - r.left, y = ev.clientY - r.top; const mk = y < RULER ? st().project!.markers?.find(m => Math.abs((m.t - clock.t) * pps + cx - x) < 9) : undefined; if (y < RULER || ev.pointerType === 'mouse') player.seek(mk ? mk.t : clock.t + (x - cx) / pps); if (y >= RULER) select(null) }
       }
       if (mode === 'scroll' && Math.abs(vx) > 0.25 && !wasPlaying) { let v = vx, tp = performance.now(); const f = () => { const n = performance.now(), dt = n - tp; tp = n; v *= Math.pow(0.995, dt); player.seek(clock.t - v * dt / pps); if (Math.abs(v) > 0.03) inertia.current = requestAnimationFrame(f) }; inertia.current = requestAnimationFrame(f) }
@@ -145,14 +145,14 @@ export function Timeline() {
         let y = r.y, h = r.h, left = along ? Math.max(0, c.start + drag!.delta!) : c.start
         if (dr) { const rr = rows.find(x => x.t.id === dr.track); y = rr ? rr.y : rows.at(-1)!.y + rows.at(-1)!.h + GAP; h = rr?.h ?? r.h; left = dr.start }
         const solo = c.id === sel && !multi.length, on = solo || multi.includes(c.id), w = c.dur * pps, A = c.type === 'video' ? Film : c.type === 'audio' ? Music : c.type === 'image' ? Layers : c.type === 'effect' ? Sparkles : c.caption ? Captions : Type
-        return <div key={c.id} data-clip={c.id} role="button" aria-label={`${c.name || c.text}, ${time(c.start)} a ${time(T.end(c))}`} aria-pressed={on}
+        return <div key={c.id} data-clip={c.id} role="button" tabIndex={0} onKeyDown={e => { if (e.target === e.currentTarget && stepClip(c.id, e)) { e.preventDefault(); e.stopPropagation() } }} aria-label={`${c.name || c.text}, ${time(c.start)} a ${time(T.end(c))}`} aria-pressed={on}
           className={`tl-clip k-${r.t.kind} ${on ? 'on' : ''} ${dr ? 'drag' : ''} ${r.t.hidden ? 'off' : ''}`} style={{ left: left * pps, top: y, width: Math.max(4, w - 1), height: h, '--c': COLORS[r.t.kind] } as React.CSSProperties}>
           {w > 34 && <span className="tl-label" style={{ transform: `translateX(0)` }}><A />
             {c.type === 'text' ? c.text : c.type === 'video' || c.type === 'image' ? '' : c.name}
-            {c.ramp ? <b>〰 {c.speed.toFixed(1).replace('.', ',')}x</b> : c.speed !== 1 && <b>{c.speed.toFixed(2).replace(/0$/, '')}x</b>}{c.reversed && <b>◄◄</b>}{c.muted && T.isTimed(c) && <VolumeX />}{c.denoise?.on && <AudioLines />}{missing.includes(c.assetId ?? '') && <b className="bad">arquivo ausente</b>}
+            {c.ramp ? <b>〰 {c.speed.toFixed(1).replace('.', ',')}x</b> : c.speed !== 1 && <b>{num(c.speed, 2).replace(/,?0+$/, '')}x</b>}{c.reversed && <b>◄◄</b>}{c.muted && T.isTimed(c) && <VolumeX />}{c.denoise?.on && <AudioLines />}{missing.includes(c.assetId ?? '') && <b className="bad">arquivo ausente</b>}
           </span>}
           {solo && !r.t.locked && <><i className="tl-h l" data-edge="l" /><i className="tl-h r" data-edge="r" /></>}
-          {solo && c.keys.map(k => <button key={k.t} className="tl-key" style={{ left: k.t * pps }} aria-label={`Keyframe em ${k.t.toFixed(2)} s`} onClick={() => player.seek(c.start + k.t)} />)}
+          {solo && [...new Set([...c.keys, ...Object.values(c.auto ?? {}).flat()].map(k => +k.t.toFixed(3)))].map(k => <button key={k} className="tl-key" style={{ left: k * pps }} aria-label={`Keyframe em ${num(k, 2)} s`} onClick={() => player.seek(c.start + k)} />)}
         </div>
       })}
       {!drag && main.slice(1).map((c, i) => c.start > lo && c.start < hi && Math.min(c.dur, main[i].dur) * pps > 20 &&
@@ -236,7 +236,7 @@ function drawCanvas(cv: HTMLCanvasElement, v: View, t: number, sy: number, drag:
   const steps = [1 / 30, 0.1, 0.25, 0.5, 1, 2, 5, 10, 15, 30, 60, 120, 300, 600], s = steps.find(x => x * v.pps >= 74) ?? 1200
   g.font = '500 11px "Archivo Variable", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'
   for (let k = Math.max(0, Math.floor((t - v.cx / v.pps) / s)); X(k * s) < w + 40; k++) {
-    const x = X(k * s); g.fillStyle = pal.tick; g.fillText(s < 1 ? (k * s).toFixed(s < 0.1 ? 2 : s === 0.25 ? 2 : 1) : time(k * s), x, RULER / 2)
+    const x = X(k * s); g.fillStyle = pal.tick; g.fillText(s < 1 ? num(k * s, s < 0.1 ? 2 : s === 0.25 ? 2 : 1) : time(k * s), x, RULER / 2)
     g.fillStyle = pal.dot; g.beginPath(); g.arc(x + s * v.pps / 2, RULER / 2, 1.6, 0, 7); g.fill()
   }
   for (const m of v.p.markers ?? []) {

@@ -4,6 +4,8 @@ import { endGesture } from './store'
 
 /** Logotipo oficial, sem alterações. */
 export const Mark = ({ size = 28 }: { size?: number }) => <img className="mark" src={size > 64 ? '/logo.webp' : '/icon.png'} width={size} height={size} alt="" draggable={false} />
+/** Número no formato brasileiro. */
+export const num = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
 export function Slider(p: { label: string; value: number; min: number; max: number; step?: number; def?: number; fmt?: (v: number) => string; parse?: (n: number) => number; onChange: (v: number) => void }) {
   const { min, max, value } = p, step = p.step ?? (max - min) / 100, def = p.def ?? 0, pos = (v: number) => ((v - min) / (max - min)) * 100
   const [txt, setTxt] = useState<string | null>(null), f = p.fmt ?? (v => String(Math.round(v * 100)))

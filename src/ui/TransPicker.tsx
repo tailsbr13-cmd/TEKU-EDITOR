@@ -10,7 +10,7 @@ import { commit, player, st, toast, useStore } from './store'
 import { Star } from 'lucide-react'
 import { setPrefs, usePrefs } from './prefs'
 import { Finder, FLASH, live, useFinder } from './Gallery'
-import { Slider } from './widgets'
+import { num, Slider } from './widgets'
 
 const W = 160, H = 90
 /** Miniatura do clipe no instante dado; sem ela, uma cor lisa. */
@@ -42,7 +42,7 @@ export function TransPicker({ c }: { c: Clip }) {
   const pick = (id: string) => { if (id === 'none') { player.pause(); set(x => { delete x.trans }); return } set(x => { x.trans = { type: id, dur: Math.min(max, x.trans?.dur ?? 0.8) } }); play() }
   const list = find.list, now = TRANSITIONS.find(t => t.id === cur), fav = favs.includes(cur)
   return <><Finder f={find} groups={TRANS_GROUPS} what="transição" />
-    {c.trans && <><Slider label="Duração (s)" value={c.trans.dur} def={0.8} min={0.1} max={max} step={0.05} fmt={v => v.toFixed(2)} onChange={v => set(x => { x.trans!.dur = v }, 'td')} />
+    {c.trans && <><Slider label="Duração (s)" value={c.trans.dur} def={0.8} min={0.1} max={max} step={0.05} fmt={v => num(v, 2)} onChange={v => set(x => { x.trans!.dur = v }, 'td')} />
       <div className="btns"><button className="btn" onClick={play}><Play />Ver de novo</button>{main.length > 2 && <button className="btn" onClick={() => { const tr = c.trans!; commit(d => { const b = T.mainPositions(d); T.mainClips(d).slice(1).forEach(x => { x.trans = { ...tr } }); T.relayout(d, b) }); toast('Transição aplicada em todas as emendas.') }}>Usar em todas</button>}<button className="btn" aria-pressed={fav} onClick={() => setPrefs({ favTr: fav ? favs.filter(x => x !== cur) : [...favs, cur] })}><Star fill={fav ? 'currentColor' : 'none'} />Favorita</button></div>{now?.flash && <p className="hint">{FLASH}</p>}</>}
     {flow && <p className="hint">Os dois lados são continuação do mesmo vídeo. Aqui, as de movimento e forma aparecem mais que Dissolver.</p>}
     <div className="trans" ref={grid}><button data-trans="none" aria-pressed={cur === 'none'} className={cur === 'none' ? 'on' : ''} onClick={() => pick('none')}><i><Ban /></i><span>Nenhuma</span></button>

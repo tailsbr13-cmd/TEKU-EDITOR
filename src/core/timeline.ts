@@ -1,13 +1,14 @@
 /** Operações puras de linha do tempo. Recebem um projeto mutável (rascunho do immer ou cópia). */
 import { newClip, newTrack, uid } from './factory'
-import type { Clip, ClipType, Project, Track, TrackKind, Transform, Keyframe, Ease } from './types'
+import type { Clip, ClipType, Project, Track, TrackKind, Transform, Keyframe, Ease, AutoKey } from './types'
 import { advance, span, speedAtSrc, VMAX, VMIN, type Ramp } from './ramp'
 
+/** menor trecho para cortes automáticos; à mão, o limite é um quadro */
 export const MIN_DUR = 0.1
+export const frameOf = (p: Project) => 1 / p.fps
 const EPS = 1e-4
 export const kindFor = (t: ClipType): TrackKind => (t === 'video' || t === 'image' ? 'layer' : t)
 export const end = (c: Clip) => c.start + c.dur
-export const mainTrack = (p: Project) => p.tracks[0]
 export const isMain = (p: Project, c: Clip) => c.trackId === p.tracks[0].id
 export const mainClips = (p: Project) => p.clips.filter(c => c.trackId === p.tracks[0].id)
 export const trackClips = (p: Project, id: string) => p.clips.filter(c => c.trackId === id).sort((a, b) => a.start - b.start)
@@ -41,7 +42,7 @@ export function relayout(p: Project, before?: Positions, touched: string[] = [])
     if (c.trans) {
       const max = Math.min(main[i - 1].dur - (main[i - 1].trans?.dur ?? 0), c.dur) * 0.9
       if (max < 0.1) delete c.trans
-      else c.trans.dur = Math.min(c.trans.dur, Math.max(0.1, max))
+      else c.trans.dur = Math.min(Math.max(1, Math.round(c.trans.dur * p.fps)), Math.max(1, Math.floor(max * p.fps + 1e-3))) / p.fps
     }
     c.start = Math.max(0, t - (c.trans?.dur ?? 0))
     t = c.start + c.dur
@@ -155,13 +156,20 @@ export function addLayer(p: Project, c: Clip, start: number, trackId?: string) {
   p.clips.push(c)
   return c.id
 }
+/** Duração em quadros inteiros do projeto, sem passar do fim do arquivo: as emendas caem sempre entre dois quadros. */
+export function wholeFrames(p: Project, c: Clip, dur: number) {
+  const n = Math.max(1, Math.round(dur * p.fps)), a = isTimed(c) && !c.ramp ? getAsset(p, c.assetId) : undefined
+  return (a && n > 1 && c.in + n / p.fps * c.speed > a.dur + 1e-3 ? n - 1 : n) / p.fps
+}
+/** Encaixa a curva em quadros inteiros mexendo de leve nas velocidades: o trecho usado do arquivo e os pontos não mudam. */
+function fitRamp(p: Project, c: Clip, len: number) { const d = span(c.ramp!, c.in, c.in + len), n = Math.max(1, Math.round(d * p.fps)) / p.fps; c.ramp = c.ramp!.map(([s, v]) => [s, v * d / n]); return n }
 /** Insere na trilha principal, na emenda mais próxima do instante t. */
 export function insertMain(p: Project, cs: Clip[], t: number) {
   const before = mainPositions(p)
   const main = mainClips(p)
   let idx = main.length
   for (let i = 0; i < main.length; i++) if (t < main[i].start + main[i].dur / 2) { idx = i; break }
-  cs.forEach(c => (c.trackId = p.tracks[0].id))
+  cs.forEach(c => { c.trackId = p.tracks[0].id; if (isTimed(c) && !c.ramp) c.dur = wholeFrames(p, c, c.dur) })
   spliceMain(p, idx, cs)
   relayout(p, before, cs.map(c => c.id))
 }
@@ -174,22 +182,30 @@ function spliceMain(p: Project, idx: number, cs: Clip[]) {
 const shiftKeys = (c: Clip, d: number) => {
   c.keys = c.keys.map(k => ({ ...k, t: k.t - d }))
   c.volKeys = c.volKeys.map(k => ({ ...k, t: k.t - d }))
+  if (c.auto) c.auto = mapAuto(c.auto, k => ({ ...k, t: k.t - d }))
   if (c.words) c.words = c.words.map(w => ({ ...w, t0: w.t0 - d, t1: w.t1 - d }))
   if (c.effect?.beats) c.effect.beats = c.effect.beats.map(t => t - d)
 }
+const mapAuto = (a: NonNullable<Clip['auto']>, f: (k: AutoKey) => AutoKey) => Object.fromEntries(Object.entries(a).map(([p, ks]) => [p, ks.map(f)]))
 const clone = <T,>(x: T): T => JSON.parse(JSON.stringify(x))
 
 /** Divide o clipe em dois no instante t. Retorna o id da parte direita. */
-export function splitClip(p: Project, id: string, t: number): string | null {
-  const c = getClip(p, id)
-  if (!c || t < c.start + MIN_DUR || t > end(c) - MIN_DUR) return null
+export function splitClip(p: Project, id: string, t: number, solo = false): string | null {
+  const c = getClip(p, id), f = frameOf(p) * 0.9
+  if (!c || t < c.start + f || t > end(c) - f) return null
+  // som e imagem ligados são divididos no mesmo ponto, e cada par continua ligado
+  if (c.link) { const base = c.link; if (!solo) for (const o of p.clips.filter(o => o.id !== id && o.link === base)) splitClip(p, o.id, t, true) }
   const d = t - c.start
   const r = clone(c)
+  if (c.link) r.link = `${c.link}@${Math.round(t * 1000)}`
+  // a segunda parte continua a animação de onde a primeira parou
+  if (c.type === 'effect' || c.animLoop.id !== 'none') { r.phase = (c.phase ?? 0) + d; if (c.type === 'effect') { c.phase ??= 0; c.total = r.total = c.total ?? c.dur } }
   r.id = uid(); r.start = t; r.dur = c.dur - d
   if (isTimed(c)) r.in = sourceTime(c, t)
   // preserva o valor animado na emenda
   if (c.keys.length) { const v = transformAt(c, d); r.keys.push({ ...v, t: d, ease: 'linear' }); c.keys.push({ ...v, t: d, ease: 'linear' }) }
   if (c.volKeys.length) { const v = volumeKeyAt(c, d); r.volKeys.push({ t: d, v }); c.volKeys.push({ t: d, v }) }
+  for (const [path, ks] of Object.entries(c.auto ?? {})) { const k = { t: d, v: valueAt(ks, d), ease: easeAt(ks, d) }; ks.push({ ...k }); r.auto![path].push({ ...k }) }
   shiftKeys(r, d)
   if (c.words && r.words) {
     const mid = c.words.findIndex(w => (w.t0 + w.t1) / 2 >= d)
@@ -201,6 +217,7 @@ export function splitClip(p: Project, id: string, t: number): string | null {
   c.dur = d; retune(c); retune(r)
   c.keys = dedupe(c.keys.filter(k => k.t <= d + EPS)); r.keys = dedupe(r.keys.filter(k => k.t >= -EPS))
   c.volKeys = dedupe(c.volKeys.filter(k => k.t <= d + EPS)); r.volKeys = dedupe(r.volKeys.filter(k => k.t >= -EPS))
+  if (c.auto && r.auto) for (const path of Object.keys(c.auto)) { c.auto[path] = dedupe(c.auto[path].filter(k => k.t <= d + EPS)); r.auto[path] = dedupe(r.auto[path].filter(k => k.t >= -EPS)) }
   c.fadeOut = 0; r.fadeIn = 0
   c.animOut.id = 'none'; r.animIn.id = 'none'
   delete r.trans
@@ -217,7 +234,7 @@ export function canJoin(p: Project, a?: Clip, b?: Clip) {
   if (!a || !b || a.type !== b.type || a.trackId !== b.trackId) return false
   if (Math.abs(end(a) - b.start) > 0.05) return a.caption && b.caption ? b.start - end(a) < 2 : false
   if (a.type === 'text') return !!a.caption && !!b.caption
-  if (a.type === 'effect') return a.effect!.id === b.effect!.id
+  if (a.type === 'effect') return a.effect!.id === b.effect!.id && (a.total === undefined || b.phase === undefined || Math.abs((a.phase ?? 0) + a.dur - b.phase) < 0.05)
   if (a.assetId !== b.assetId || !!a.ramp !== !!b.ramp || (a.ramp ? JSON.stringify(a.ramp) !== JSON.stringify(b.ramp) : a.speed !== b.speed)) return false
   return a.type === 'image' || Math.abs(a.in + a.dur * a.speed - b.in) < 0.05
 }
@@ -230,6 +247,7 @@ export function joinLoss(a: Clip, b: Clip): string[] {
     ['animação', c => c.animLoop.id !== 'none' && c.animLoop], ['efeito', c => c.effect && { ...c.effect, beats: undefined }],
   ]
   const out = L.filter(([, f]) => j(f(a) || 0) !== j(f(b) || 0)).map(([n]) => n)
+  if (Object.keys(a.auto ?? {}).sort().join() !== Object.keys(b.auto ?? {}).sort().join()) out.push('ajustes animados')
   if (!out.includes('posição e tamanho') && !!a.keys.length !== !!b.keys.length) out.push('posição e tamanho')
   if ((a.animOut.id !== 'none' || b.animIn.id !== 'none') && !out.includes('animação')) out.push('animação')
   if (a.fadeOut > 0 || b.fadeIn > 0) out.push('fade')
@@ -248,7 +266,9 @@ export function joinNext(p: Project, id: string) {
   }
   a.keys = dedupe([...a.keys, ...b.keys.map(k => ({ ...k, t: k.t + off }))])
   a.volKeys = dedupe([...a.volKeys, ...b.volKeys.map(k => ({ ...k, t: k.t + off }))])
-  a.dur = end(b) - a.start; retune(a); a.fadeOut = b.fadeOut; a.animOut = b.animOut
+  if (a.auto && b.auto) for (const path of Object.keys(a.auto)) a.auto[path] = dedupe([...a.auto[path], ...b.auto[path].map(k => ({ ...k, t: k.t + off }))])
+  a.dur = end(b) - a.start; if (a.total && !a.phase && a.dur >= a.total - EPS) { delete a.total; delete a.phase }
+  retune(a); a.fadeOut = b.fadeOut; a.animOut = b.animOut
   p.clips = p.clips.filter(c => c.id !== b.id)
   if (isMain(p, a)) relayout(p) // nada muda de lugar: o que está por cima fica como está
   return true
@@ -261,7 +281,7 @@ export function trimClip(p: Project, id: string, edge: 'l' | 'r', t: number) {
   const before = mainPositions(p)
   const sib = trackClips(p, c.trackId).filter(o => o.id !== id)
   if (edge === 'l') {
-    let d = Math.min(t - c.start, c.dur - MIN_DUR)
+    let d = Math.min(t - c.start, c.dur - frameOf(p))
     if (isTimed(c)) d = Math.max(d, outAt(c, 0))
     if (!isMain(p, c)) {
       const prev = sib.filter(o => o.start < c.start).at(-1)
@@ -270,12 +290,12 @@ export function trimClip(p: Project, id: string, edge: 'l' | 'r', t: number) {
     if (isTimed(c)) c.in = Math.max(0, sourceTime(c, c.start + d))
     c.dur -= d; retune(c)
     if (!isMain(p, c)) c.start += d; else if (!isTimed(c)) before.get(id)!.lead = d
-    shiftKeys(c, d)
+    shiftKeys(c, d); if (c.phase !== undefined) c.phase += d
   } else {
-    let dur = Math.max(MIN_DUR, t - c.start)
+    let dur = Math.max(frameOf(p), t - c.start)
     if (isTimed(c) && a) dur = Math.min(dur, outAt(c, a.dur))
     if (!isMain(p, c)) { const nx = sib.find(o => o.start > c.start); if (nx) dur = Math.min(dur, nx.start - c.start) }
-    c.dur = Math.max(MIN_DUR, dur); retune(c)
+    c.dur = Math.max(frameOf(p), dur); retune(c)
   }
   clampFades(c)
   if (isMain(p, c)) relayout(p, before)
@@ -324,7 +344,8 @@ export function deleteClips(p: Project, ids: string[]) {
 }
 export function duplicateClip(p: Project, id: string): string | null {
   const c = getClip(p, id); if (!c) return null
-  const n = clone(c); n.id = uid(); delete n.trans
+  const mates = c.link ? p.clips.filter(o => o.id !== id && o.link === c.link) : []; if (mates.length) return pasteClips(p, [c, ...mates], end(c), isMain(p, c) ? c.id : undefined)[0]
+  const n = clone(c); n.id = uid(); delete n.trans; delete n.link
   if (isMain(p, c)) {
     const before = mainPositions(p)
     p.clips.splice(p.clips.indexOf(c) + 1, 0, n)
@@ -340,10 +361,11 @@ export function setSpeed(p: Project, id: string, speed: number) {
   const c = getClip(p, id); if (!c || !isTimed(c)) return
   const before = mainPositions(p)
   speed = Math.min(16, Math.max(0.1, speed))
-  const k = c.speed / speed
+  const old = c.dur; let k = c.speed / speed
   c.dur *= k; c.speed = speed
-  if (c.ramp) c.ramp = c.ramp.map(([s, v]) => [s, Math.min(VMAX, Math.max(VMIN, v / k))]), c.dur = span(c.ramp, c.in, c.in + c.dur * speed), retune(c)
-  c.keys.forEach(x => (x.t *= k)); c.volKeys.forEach(x => (x.t *= k))
+  if (c.ramp) c.ramp = c.ramp.map(([s, v]) => [s, Math.min(VMAX, Math.max(VMIN, v / k))]), c.dur = fitRamp(p, c, c.dur * speed), retune(c); else c.dur = wholeFrames(p, c, c.dur)
+  k = c.dur / old
+  stretch(c, k)
   clampFades(c)
   if (isMain(p, c)) relayout(p, before)
   else if (overlaps(p, c, c.trackId, c.start)) placeOnFreeTrack(p, c)
@@ -354,7 +376,7 @@ export function setRamp(p: Project, id: string, shape: Ramp | null) {
   const before = mainPositions(p)
   if (!shape) { if (c.ramp) { const len = c.dur * c.speed; delete c.ramp; c.speed = 1; resize(p, c, len, before) } return }
   const len = c.dur * c.speed
-  c.ramp = shape.map(([x, v]) => [c.in + x * len, Math.min(VMAX, Math.max(VMIN, v))]); const dur = span(c.ramp, c.in, c.in + len); c.speed = len / dur; resize(p, c, dur, before)
+  c.ramp = shape.map(([x, v]) => [c.in + x * len, Math.min(VMAX, Math.max(VMIN, v))]); const dur = fitRamp(p, c, len); c.speed = len / dur; resize(p, c, dur, before)
 }
 /** A curva atual de volta em frações do trecho usado. */
 export function rampShape(c: Clip): Ramp | null {
@@ -362,9 +384,10 @@ export function rampShape(c: Clip): Ramp | null {
   const len = c.dur * c.speed, r = c.ramp, x = (s: number) => (s - c.in) / len
   return [[0, speedAtSrc(r, c.in)], ...r.filter(([s]) => x(s) > 1e-4 && x(s) < 1 - 1e-4).map(([s, v]) => [x(s), v] as [number, number]), [1, speedAtSrc(r, c.in + len)]]
 }
+const stretch = (c: Clip, k: number) => { c.keys.forEach(x => (x.t *= k)); c.volKeys.forEach(x => (x.t *= k)); if (c.auto) c.auto = mapAuto(c.auto, x => ({ ...x, t: x.t * k })) }
 function resize(p: Project, c: Clip, dur: number, before: Positions) {
-  const k = dur / c.dur
-  c.dur = dur; c.keys.forEach(x => (x.t *= k)); c.volKeys.forEach(x => (x.t *= k)); clampFades(c)
+  dur = wholeFrames(p, c, dur); const k = dur / c.dur
+  c.dur = dur; retune(c); stretch(c, k); clampFades(c)
   if (isMain(p, c)) relayout(p, before); else if (overlaps(p, c, c.trackId, c.start)) placeOnFreeTrack(p, c)
 }
 /** Separa o som do vídeo em um clipe de áudio próprio e silencia o vídeo. */
@@ -372,6 +395,7 @@ export function extractAudio(p: Project, id: string): string | null {
   const c = getClip(p, id); if (!c || c.type !== 'video' || !hasAudio(p, c)) return null
   const a = newClip('audio', { ...clone(c), id: uid(), type: 'audio', name: `Som de ${c.name}`, keys: [], muted: false })
   delete a.trans
+  c.link = a.link = uid()
   addLayer(p, a, c.start)
   c.muted = true
   return a.id
@@ -382,7 +406,7 @@ export function insertFreeze(p: Project, id: string, t: number, imageAssetId: st
   const img = newClip('image', { ...clone(c), id: uid(), type: 'image', ramp: undefined, matte: undefined, name: 'Quadro congelado', assetId: imageAssetId, dur, in: 0, speed: 1, keys: [], volKeys: [], fadeIn: 0, fadeOut: 0 })
   img.tf = transformAt(c, Math.min(c.dur, Math.max(0, t - c.start)))
   img.animIn.id = img.animOut.id = 'none'
-  delete img.trans; delete img.reversed; delete img.denoise
+  delete img.trans; delete img.reversed; delete img.denoise; delete img.link; delete img.phase
   const right = splitClip(p, id, t)
   const before = mainPositions(p), at = p.clips.findIndex(x => x.id === (right ?? id))
   const atEnd = !right && t > c.start + c.dur / 2
@@ -401,7 +425,14 @@ export function moveTrack(p: Project, id: string, dir: -1 | 1) {
 }
 
 /* ---------- animação ---------- */
-export const ease = (k: number, e: Ease) => e === 'in' ? k * k : e === 'out' ? 1 - (1 - k) * (1 - k) : e === 'inout' ? k * k * (3 - 2 * k) : k
+/** Curva de Bézier com pontas em 0 e 1, como as de movimento do CSS: acha o ponto pelo tempo e devolve a altura. */
+function bezier(x: number, [x1, y1, x2, y2]: [number, number, number, number]) {
+  if (x <= 0 || x >= 1) return Math.min(1, Math.max(0, x))
+  const at = (u: number, a: number, b: number) => 3 * (1 - u) * (1 - u) * u * a + 3 * (1 - u) * u * u * b + u * u * u
+  let lo = 0, hi = 1; for (let i = 0; i < 24; i++) { const m = (lo + hi) / 2; if (at(m, x1, x2) < x) lo = m; else hi = m }
+  return at((lo + hi) / 2, y1, y2)
+}
+export const ease = (k: number, e: Ease): number => typeof e !== 'string' ? bezier(k, e) : e === 'in' ? k * k : e === 'out' ? 1 - (1 - k) * (1 - k) : e === 'inout' ? k * k * (3 - 2 * k) : k
 const FIELDS = ['x', 'y', 'scale', 'rotation', 'opacity'] as const
 export function transformAt(c: Clip, t: number): Transform {
   if (!c.keys.length) return { ...c.tf }
@@ -417,6 +448,35 @@ export function transformAt(c: Clip, t: number): Transform {
 }
 const pick = (k: Transform): Transform => ({ x: k.x, y: k.y, scale: k.scale, rotation: k.rotation, opacity: k.opacity })
 export const keyNear = (c: Clip, t: number, tol = 0.04) => c.keys.find(k => Math.abs(k.t - t) <= tol)
+/* ajustes animados */
+export function valueAt(ks: AutoKey[], t: number): number {
+  if (t <= ks[0].t) return ks[0].v
+  for (let i = 1; i < ks.length; i++) if (t <= ks[i].t) { const a = ks[i - 1], b = ks[i]; return a.v + (b.v - a.v) * ease((t - a.t) / Math.max(1e-6, b.t - a.t), a.ease) }
+  return ks.at(-1)!.v
+}
+const easeAt = (ks: AutoKey[], t: number): Ease => ks.filter(k => k.t <= t).at(-1)?.ease ?? 'linear'
+const field = (c: Clip, path: string) => { const [h, k] = path.split('.'), o = (c as unknown as Record<string, unknown>)[h] as Record<string, number> | undefined; return o && k ? { o, k, h } : null }
+export function setAuto(c: Clip, path: string, t: number, v: number) {
+  const ks = [...((c.auto ??= {})[path] ?? [])], i = ks.findIndex(k => Math.abs(k.t - t) <= 0.04)
+  if (i >= 0) ks[i] = { ...ks[i], v }; else { ks.push({ t, v, ease: 'inout' }); ks.sort((a, b) => a.t - b.t) }
+  c.auto[path] = ks
+}
+/** Tira um ponto. O último a sair deixa o valor fixo. */
+export function dropAuto(c: Clip, path: string, t?: number) {
+  const ks = c.auto?.[path]; if (!ks) return; const rest = t === undefined ? [] : ks.filter(k => Math.abs(k.t - t) > 1e-6)
+  if (rest.length) { c.auto![path] = rest; return }
+  const f = field(c, path); if (f) f.o[f.k] = valueAt(ks, t ?? 0); delete c.auto![path]; if (!Object.keys(c.auto!).length) delete c.auto
+}
+/** Muda um ajuste: grava no instante `t` se ele for animado, ou direto se for fixo. */
+export function setParam(c: Clip, path: string, v: number, t: number) { if (c.auto?.[path]) setAuto(c, path, Math.min(c.dur, Math.max(0, t)), v); else { const f = field(c, path); if (f) f.o[f.k] = v } }
+/** O clipe como ele está no instante `t` (segundos desde o início), com os ajustes animados já calculados. */
+export function live(c: Clip, t: number): Clip {
+  if (!c.auto) return c
+  const o = { ...c } as unknown as Record<string, unknown>, done = new Set<string>()
+  for (const [path, ks] of Object.entries(c.auto)) { const f = field(c, path); if (!f || !ks.length) continue; if (!done.has(f.h)) { o[f.h] = { ...f.o }; done.add(f.h) } (o[f.h] as Record<string, number>)[f.k] = valueAt(ks, t) }
+  if (done.has('crop')) { const q = o.crop as Clip['crop']; q.r = Math.min(q.r, 0.95 - q.l); q.b = Math.min(q.b, 0.95 - q.t) }
+  return o as unknown as Clip
+}
 /** Altera a transformação; com keyframes ativos grava no instante atual. */
 export function setTransform(c: Clip, patch: Partial<Transform>, t: number) {
   if (!c.keys.length) { Object.assign(c.tf, patch); return }
@@ -463,9 +523,9 @@ export function cutRanges(p: Project, id: string, ranges: Range[]): number {
     for (const [a, b] of abs) {
       const k = getClip(p, cur)!; if (b <= k.start + EPS || a >= end(k) - EPS) continue
       let mid = cur
-      if (a > k.start + EPS) { const r = splitClip(p, cur, a); if (!r) continue; mid = r }
+      if (a > k.start + EPS) { const r = splitClip(p, cur, a, true); if (!r) continue; mid = r }
       const m = getClip(p, mid)!
-      if (b < end(m) - EPS) { const r = splitClip(p, mid, b); if (r) cur = r } else cur = mid
+      if (b < end(m) - EPS) { const r = splitClip(p, mid, b, true); if (r) cur = r } else cur = mid
       gone.push(mid); if (cur === mid) break
     }
     p.clips = p.clips.filter(o => !gone.includes(o.id))
@@ -510,7 +570,9 @@ export function moveMainBlock(p: Project, ids: string[], idx: number) {
 }
 /** Cola cópias a partir do instante t. Clipes da trilha principal entram nela em sequência. */
 export function pasteClips(p: Project, src: Clip[], t: number, afterMain?: string): string[] {
-  const cs = src.map(c => { const n = clone(c); n.id = uid(); return n }), main = cs.filter((_, i) => src[i].trackId === p.tracks[0].id), free = cs.filter(c => !main.includes(c)), t0 = Math.min(...src.map(c => c.start))
+  // a ligação só vale entre cópias que vieram juntas
+  const links = new Map<string, string>(), pair = (l: string) => { if (src.filter(c => c.link === l).length < 2) return undefined; if (!links.has(l)) links.set(l, uid()); return links.get(l) }
+  const cs = src.map(c => { const n = clone(c); n.id = uid(); if (n.link) n.link = pair(n.link); if (n.group) { const g = 'g:' + n.group; if (!links.has(g)) links.set(g, uid()); n.group = links.get(g) } return n }), main = cs.filter((_, i) => src[i].trackId === p.tracks[0].id), free = cs.filter(c => !main.includes(c)), t0 = Math.min(...src.map(c => c.start))
   main.forEach(c => { delete c.trans })
   if (main.length) {
     const before = mainPositions(p), at = afterMain ? mainClips(p).findIndex(c => c.id === afterMain) + 1 : -1
@@ -519,4 +581,47 @@ export function pasteClips(p: Project, src: Clip[], t: number, afterMain?: strin
   }
   for (const c of free) addLayer(p, c, t + c.start - t0, c.trackId)
   return cs.map(c => c.id)
+}
+
+/* ---------- som ligado ao vídeo ---------- */
+export const partner = (p: Project, c: Clip) => c.link ? p.clips.find(o => o.id !== c.id && o.link === c.link && (o.type === 'video') !== (c.type === 'video')) : undefined
+/** Liga um áudio a um vídeo na posição em que estão. */
+export function linkClips(p: Project, ids: string[]) { const cs = p.clips.filter(c => ids.includes(c.id)), v = cs.find(c => c.type === 'video'), a = cs.filter(c => c.type === 'audio'); if (!v || !a.length) return false; unlink(p, v.id); a.forEach(x => unlink(p, x.id)); v.link = uid(); a.forEach(x => { x.link = v.link }); return true }
+export function unlink(p: Project, id: string) { const l = getClip(p, id)?.link; if (l) p.clips.forEach(c => { if (c.link === l) delete c.link }) }
+/**
+ * Depois de uma edição, o som ligado repete o que aconteceu com o vídeo: posição, corte, velocidade ou exclusão.
+ * Uma borda do som que não coincidia com a do vídeo continua onde estava no conteúdo (corte em L ou J).
+ * Se a pessoa moveu só o som, a ligação termina. Retorna quantas terminaram.
+ */
+export function syncLinks(p: Project, old: Project): number {
+  const heads = old.clips.filter(c => c.type === 'video' && c.link); if (!heads.length) return 0
+  const now = new Map(p.clips.map(c => [c.id, c])), moved = new Set<Clip>(), gone = new Set<string>(), T2 = 0.02; let broke = 0
+  const same = (a: Clip, b: Clip) => Math.abs(a.start - b.start) < EPS && Math.abs(a.in - b.in) < EPS && Math.abs(a.dur - b.dur) < EPS && Math.abs(a.speed - b.speed) < EPS && a.assetId === b.assetId && JSON.stringify(a.ramp) === JSON.stringify(b.ramp)
+  for (const v0 of heads) for (const f0 of old.clips) {
+    if (f0.type !== 'audio' || f0.link !== v0.link) continue
+    const v = now.get(v0.id), f = now.get(f0.id); if (!f || f.link !== f0.link) continue
+    if (!v) { if (!p.tracks.find(t => t.id === f.trackId)?.locked) gone.add(f.id); continue }
+    if (v.link !== f.link) continue
+    if (same(v, v0)) {
+      const slip = Math.abs((f.start - f0.start) - (f.in - f0.in) / f0.speed) > T2 || Math.abs(f.speed - f0.speed) > EPS || JSON.stringify(f.ramp) !== JSON.stringify(f0.ramp) || f.assetId !== f0.assetId
+      if (slip) { unlink(p, v.id); broke++ }
+      continue
+    }
+    if (v.assetId !== v0.assetId || f.assetId !== f0.assetId || (v.assetId !== f.assetId && (v.ramp || v0.ramp))) { unlink(p, v.id); broke++; continue }
+    const own = v.assetId === f.assetId, srcEnd = (c: Clip) => c.in + c.dur * c.speed, dur = getAsset(p, f.assetId)?.dur ?? Infinity
+    const L = Math.abs(f0.start - v0.start) < T2, R = Math.abs(end(f0) - end(v0)) < T2, rate = f0.speed / v0.speed
+    f.in = Math.max(0, L ? f0.in + (v.in - v0.in) * rate : f0.in)
+    const stop = Math.min(dur, R ? srcEnd(f0) + (srcEnd(v) - srcEnd(v0)) * rate : srcEnd(f0))
+    if (own && Math.abs(rate - 1) < EPS) { f.speed = v.speed; if (v.ramp) f.ramp = clone(v.ramp); else delete f.ramp } else f.speed = rate * v.speed
+    if (stop - f.in < 0.01) { gone.add(f.id); continue }
+    f.dur = outAt(f, stop)
+    const at = own && Math.abs(rate - 1) < EPS ? f.in : sourceTime(v0, f0.start) + (f.in - f0.in) / rate
+    f.start = v.start + outAt(v, at)
+    if (f.start < 0) { const s = sourceTime(f, 0); f.dur += f.start; f.in = s; f.start = 0; retune(f) }
+    if (R && L) f.dur = v.dur, retune(f)
+    if (f0.volKeys.length) f.volKeys = f0.volKeys.map(k => ({ ...k, t: outAt(f, sourceTime(f0, f0.start + k.t)) })).filter(k => k.t >= -EPS && k.t <= f.dur + EPS)
+    clampFades(f); moved.add(f)
+  }
+  if (gone.size) { p.clips = p.clips.filter(c => !gone.has(c.id)); pruneTracks(p) }
+  untangle(p, moved); return broke
 }

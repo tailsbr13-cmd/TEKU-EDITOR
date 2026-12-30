@@ -149,7 +149,7 @@ export class ExportProvider implements FrameProvider {
       return { el }
     }
     const s = Math.max(c.tf.scale, ...c.keys.map(k => k.scale)) * 1.3, [bw] = baseSize(this.p, c, this.W, this.H)
-    const need = Math.ceil(bw * s / (1 - c.crop.l - c.crop.r) / 2) * 2
+    const need = Math.ceil(bw * s / (c.auto?.['crop.l'] || c.auto?.['crop.r'] ? 0.25 : 1 - c.crop.l - c.crop.r) / 2) * 2
     const first = await v.getFirstTimestamp()
     const sink = new CanvasSink(v, { poolSize: 1, ...(need < a.w * 0.8 ? { width: need } : {}) })
     const ts = this.times.filter(t => t >= c.start - 1e-6 && t < end(c) - 1e-6).map(t => Math.max(first, Math.min(a.dur - 1e-3, sourceTime(c, t)) + 1e-4))

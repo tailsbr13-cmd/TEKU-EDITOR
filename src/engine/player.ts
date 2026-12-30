@@ -20,6 +20,8 @@ export class Player {
   playing = false; time = 0; level = 0
   /** o aparelho não acompanha a prévia na resolução normal; vale até fechar o aplicativo */
   slow: 0 | 1 | 2 = 0; onSlow?: () => void
+  /** segundos de som prontos à frente; dobra no aparelho que já atrasou uma vez */
+  private reserve = 1
   private pace = 0; private lastTick = 0; private late = 0
   onTime?: (t: number) => void; onState?: (playing: boolean) => void; onError?: (m: string) => void
   private comp?: Compositor; private prov = new PreviewProvider(() => this.invalidate())
@@ -85,7 +87,7 @@ export class Player {
     const p = this.getProject(), c = this.ctx
     if (!p || !c || !this.playing || run !== this.run) return
     const now = this.started ? this.t0 + c.currentTime - this.c0 : this.t0
-    while (this.waiting < 8 && this.next / SR - now < 1) {
+    while (this.waiting < 12 && this.next / SR - now < this.reserve) {
       const from = this.next, asked = performance.now(); this.next += CHUNK; this.waiting++
       void this.mixer.render(p, from, CHUNK).then(d => { if (run !== this.run) return; this.waiting--; this.schedule(from, d, (performance.now() - asked) / 1000); this.pump(run) })
     }
@@ -95,13 +97,16 @@ export class Player {
     const at = this.c0 + from / SR - this.t0
     // o relógio só parte quando o primeiro som está pronto; se o aparelho atrasar, ele espera em vez de cortar
     if (!this.started) { this.started = true; this.c0 = c.currentTime + 0.1 + Math.min(0.4, Math.max(0, took - 0.1)) }
-    else if (at < c.currentTime) { this.c0 += c.currentTime - at + 0.25; this.late += 500 }
+    else if (at < c.currentTime) { this.c0 += c.currentTime - at + 0.25; this.late += 500; this.reserve = 2 }
     const s = c.createBufferSource(); s.buffer = b; s.connect(this.master!); s.onended = () => this.sources.delete(s)
     const when = this.c0 + from / SR - this.t0
     s.start(when); this.sources.add(s); this.ready = from + CHUNK
     let pk = 0; for (let i = 0; i < CHUNK; i += 8) pk = Math.max(pk, Math.abs(l[i]), Math.abs(r[i]))
     this.levels.push({ at: when, v: pk })
   }
+  /** momento (performance.now) em que o som de `time` ao dar play sai do aparelho; nulo enquanto não começou */
+  soundAt(): number | null { return this.playing && this.started && this.ctx ? performance.now() + (this.c0 - this.ctx.currentTime) * 1000 : null }
+  get outLag() { return this.ctx ? (this.ctx.outputLatency || this.ctx.baseLatency || 0) : 0 }
   private stopAudio() { this.run++; clearInterval(this.timer); this.sources.forEach(s => { try { s.stop() } catch { /* já parou */ } }); this.sources.clear(); this.levels = [] }
   private loop = () => {
     if (!this.playing) return

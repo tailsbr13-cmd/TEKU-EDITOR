@@ -8,6 +8,7 @@ export interface DesktopBridge {
   relink(name: string): Promise<{ path: string; size: number } | null>
   mediaOpen(name: string): Promise<number>
   exportOpen(name: string, ext: string): Promise<{ id: number; path: string } | null>
+  exportBeside(path: string, ext: string): Promise<number | null>
   write(id: number, data: Uint8Array, pos: number): Promise<void>
   close(id: number, keep: boolean): Promise<void>
   mediaDelete(name: string): Promise<void>
@@ -24,6 +25,7 @@ interface NativePlugin {
   saveEnd(o: { id: string; ok: boolean }): Promise<{ uri: string; where: string }>
   share(o: { uri: string; mime: string }): Promise<void>
   busy(o: { on: boolean }): Promise<void>
+  notify(): Promise<void>
 }
 declare global { interface Window { tekuDesktop?: DesktopBridge } }
 
@@ -152,10 +154,18 @@ export async function saveBlob(blob: Blob, filename: string, mime: string, onPro
   setTimeout(() => URL.revokeObjectURL(a.href), 60000)
   return { where: `Downloads/${filename}` }
 }
+/** Salva um arquivo ao lado de outro que acabou de ser exportado, com o mesmo nome e sem nova janela. */
+export async function saveBeside(b: Blob, path: string, name: string, ext: string) {
+  const id = desktop && path ? await desktop.exportBeside(path, ext) : null
+  if (desktop && id) { try { await desktop.write(id, new Uint8Array(await b.arrayBuffer()), 0) } catch (e) { await desktop.close(id, false); throw e } await desktop.close(id, true); return }
+  await saveBlob(b, `${clean(name)}.${ext}`, b.type)
+}
 const b64 = (b: Blob) => new Promise<string>((res, rej) => {
   const r = new FileReader(); r.onload = () => res((r.result as string).split(',')[1] ?? ''); r.onerror = () => rej(r.error); r.readAsDataURL(b)
 })
 
+/** No Android 13 ou mais novo, pede uma única vez para mostrar o andamento das tarefas com o aplicativo em segundo plano. */
+export async function askNotify() { if (!isAndroid) return; try { if (localStorage.getItem('teku-aviso')) return; localStorage.setItem('teku-aviso', '1'); await Native.notify() } catch { /* sem o aviso, tudo continua funcionando */ } }
 let lock: WakeLockSentinel | null = null
 /** Mantém o aparelho acordado durante tarefas longas. */
 export async function setBusy(on: boolean) {

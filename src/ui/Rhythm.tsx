@@ -9,8 +9,7 @@ import { beatClip, beatsOf, fitToBeats, rescale, velocity } from '../core/rhythm
 import { EFFECTS } from '../engine/looks'
 import { clock, commit, endGesture, player, st, toast, useStore } from './store'
 import * as A from './actions'
-import { Chips, Color, Row, Seg, Slider, Toggle } from './widgets'
-const br = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
+import { num, Chips, Color, Row, Seg, Slider, Toggle } from './widgets'
 
 const EVERY = [[1, 'Todas'], [2, 'A cada 2'], [4, 'Só as fortes']] as const
 export function Beat({ c }: { c: Clip }) {
@@ -19,7 +18,7 @@ export function Beat({ c }: { c: Clip }) {
   if (!b) return <><p className="hint">Encontra as batidas da música para você cortar, acelerar e animar no ritmo. Funciona no próprio aparelho.</p><button className="btn main" onClick={() => void A.detectBeats(c.id)}><Drum />Encontrar batidas</button></>
   const fit = (k: number) => { let m = 0; const l = k ? beatsOf(p, c, 1) : bs; commit(d => { m = fitToBeats(d, l, k, [c.id]) }); toast(m ? `${m} ${m > 1 ? 'clipes encaixados' : 'clipe encaixado'} na batida.` : 'Nenhum clipe pôde ser encaixado. Eles precisam estar no mesmo tempo da música.', m ? 'ok' : 'erro') }
   const usable = main.some(x => x.id !== c.id)
-  return <><p className="sum" role="status"><b>{br(b.bpm)} batidas por minuto</b>. As batidas aparecem em amarelo na linha do tempo, e os clipes encostam nelas ao serem movidos.</p>
+  return <><p className="sum" role="status"><b>{num(b.bpm)} batidas por minuto</b>. As batidas aparecem em amarelo na linha do tempo, e os clipes encostam nelas ao serem movidos.</p>
     <div className="btns"><button className="btn" onClick={() => { player.pause(); player.seek(c.start); void player.play() }}>Ouvir</button><button className="btn" onClick={() => commit(d => { const x = T.getAsset(d, a!.id)!; x.beats = rescale(x.beats!, 0.5) })}>Metade</button><button className="btn" onClick={() => commit(d => { const x = T.getAsset(d, a!.id)!; x.beats = rescale(x.beats!, 2) })}>Dobro</button></div>
     <Row label="Usar batidas"><Seg value={every} options={EVERY} onChange={setEvery} /></Row>
     <h3>Cortes no ritmo</h3>{usable ? <><p className="hint">Muda só o fim de cada clipe da trilha principal, até a batida mais próxima.</p><button className="btn main" onClick={() => fit(0)}><Scissors />Encaixar cortes na batida</button>
@@ -35,7 +34,7 @@ export function RampEd({ c }: { c: Clip }) {
   const p = useStore(s => s.project)!, box = useRef<SVGSVGElement>(null), shape = T.rampShape(c), [cur, setCur] = useState<number | null>(null), [force, setForce] = useState(0.6), src = beatClip(p), W = 300, H = 150
   const [now, setNow] = useState(0); useEffect(() => { const f = () => { const l = c.dur * c.speed; setNow((T.sourceTime(c, Math.min(T.end(c), Math.max(c.start, clock.t))) - c.in) / l) }; f(); clock.subs.add(f); return () => { clock.subs.delete(f) } }, [c])
   const put = (r: Ramp, key = 'ramp') => commit(d => T.setRamp(d, c.id, r), key && key + c.id, true)
-  const same = (s: Ramp) => !!shape && shape.length === s.length && shape.every(([x, v], i) => Math.abs(x - s[i][0]) < 0.01 && Math.abs(v - s[i][1]) < 0.02)
+  const same = (s: Ramp) => !!shape && shape.length === s.length && shape.every(([x, v], i) => Math.abs(x - s[i][0]) < 0.01 && Math.abs(v - s[i][1]) < 0.02 + s[i][1] * 0.03)
   const at = (e: React.PointerEvent) => { const b = box.current!.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), Math.min(10, Math.max(0.1, vOf((e.clientY - b.top) / b.height)))] as [number, number] }
   const down = (e: React.PointerEvent) => {
     if (!shape) return; const b = box.current!.getBoundingClientRect(), [x, v] = at(e); let i = shape.findIndex(q => Math.hypot((q[0] - x) * b.width, (yOf(q[1]) - yOf(v)) * b.height) < 20), r = shape
@@ -49,7 +48,7 @@ export function RampEd({ c }: { c: Clip }) {
       {[0.25, 0.5, 1, 2, 4].map(v => <g key={v}><line x1="0" x2={W} y1={yOf(v) * H} y2={yOf(v) * H} className={v === 1 ? 'one' : ''} /><text x="4" y={yOf(v) * H - 3}>{String(v).replace('.', ',')}x</text></g>)}
       <line className="now" x1={now * W} x2={now * W} y1="0" y2={H} /><polyline points={shape.flatMap(([x, v], i) => { if (!i) return [`${x * W},${yOf(v) * H}`]; const [a, u] = shape[i - 1]; return [0.25, 0.5, 0.75, 1].map(k => `${(a + (x - a) * k) * W},${yOf(u + (v - u) * k) * H}`) }).join(' ')} />
       {shape.map(([x, v], i) => <circle key={i} cx={Math.min(W - 6, Math.max(6, x * W))} cy={yOf(v) * H} r={i === cur ? 9 : 6} onDoubleClick={() => { if (i && i < shape.length - 1) put(shape.filter((_, k) => k !== i), '') }} />)}</svg>
-      <p className="hint">Arraste os pontos. Toque na curva para criar um ponto e duas vezes nele para apagar. O clipe agora dura {br(c.dur)} s.</p></>}
+      <p className="hint">Arraste os pontos. Toque na curva para criar um ponto e duas vezes nele para apagar. O clipe agora dura {num(c.dur)} s.</p></>}
     {c.type === 'video' && (beats.length > 1 ? <><h3>Velocidade na batida</h3><p className="hint">Acelera em cima de cada batida e desacelera entre elas. A duração do clipe não muda.</p><Slider label="Contraste" value={force} def={0.6} min={0.1} max={1} onChange={setForce} /><button className="btn" onClick={() => { commit(d => { velocity(d, c.id, beats, force) }); player.pause(); player.seek(c.start); void player.play() }}><Activity />Acelerar nas {beats.length} batidas</button></> : <p className="hint">Para a velocidade seguir a música, selecione a música e use Ritmo › Encontrar batidas.</p>)}</>
 }
 

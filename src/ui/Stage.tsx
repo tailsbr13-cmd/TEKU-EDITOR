@@ -13,7 +13,7 @@ const box = (p: Project, c: Clip, t: number, w: number, h: number) => {
 }
 /** Caixa da máscara na tela, seguindo posição, rotação e espelhamento do clipe. */
 const maskBox = (p: Project, c: Clip, t: number, w: number, h: number) => {
-  const b = box(p, c, t, w, h), m = c.mask!, fx = c.flipH ? -1 : 1, fy = c.flipV ? -1 : 1, a = b.r * Math.PI / 180, dx = m.x * b.w * fx, dy = m.y * b.h * fy
+  const b = box(p, c, t, w, h), m = T.live(c, t - c.start).mask!, fx = c.flipH ? -1 : 1, fy = c.flipV ? -1 : 1, a = b.r * Math.PI / 180, dx = m.x * b.w * fx, dy = m.y * b.h * fy
   return { ...b, x: b.x + dx * Math.cos(a) - dy * Math.sin(a), y: b.y + dx * Math.sin(a) + dy * Math.cos(a), w: Math.max(24, m.type === 'linear' || m.type === 'band' ? b.w * 0.9 : m.w * b.w), h: Math.max(24, m.type === 'linear' ? 24 : m.h * b.h), r: b.r + m.rot * fx * fy, layer: b }
 }
 const CAP: Record<Quality, number> = { auto: 1280, alta: 1920, media: 854, baixa: 480 }
@@ -62,7 +62,7 @@ export function Stage() {
       if (hit?.id !== cur?.id) { select(hit?.id ?? null); cur = hit && T.isVisual(hit) ? hit : null }
     }
     if (!cur) { pts.current.clear(); return }
-    const mask0 = masking ? cur.mask! : null, b0 = mask0 ? maskBox(p, cur, clock.t, s.w, s.h) : box(p, cur, clock.t, s.w, s.h), d0 = Math.hypot(lx - b0.x, ly - b0.y), a0 = Math.atan2(ly - b0.y, lx - b0.x)
+    const mask0 = masking ? T.live(cur, clock.t - cur.start).mask! : null, b0 = mask0 ? maskBox(p, cur, clock.t, s.w, s.h) : box(p, cur, clock.t, s.w, s.h), d0 = Math.hypot(lx - b0.x, ly - b0.y), a0 = Math.atan2(ly - b0.y, lx - b0.x)
     let pin: { d: number; a: number; s: number; r: number } | null = null, moved = false
     const move = (ev: PointerEvent) => {
       if (!pts.current.has(ev.pointerId)) return
@@ -79,8 +79,8 @@ export function Stage() {
       if (mask0) {
         const l = (b0 as ReturnType<typeof maskBox>).layer, k = handle ? Math.hypot(x - b0.x, y - b0.y) / Math.max(8, d0) : 1, an = -l.r * Math.PI / 180, dx = x - lx, dy = y - ly
         editClip(q => {
-          const m = q.mask!; if (handle) { m.w = Math.min(3, Math.max(0.02, mask0.w * k)); m.h = Math.min(3, Math.max(0.02, mask0.h * k)); return }
-          m.x = mask0.x + (dx * Math.cos(an) - dy * Math.sin(an)) / l.w * (q.flipH ? -1 : 1); m.y = mask0.y + (dx * Math.sin(an) + dy * Math.cos(an)) / l.h * (q.flipV ? -1 : 1)
+          const lt = clock.t - q.start; if (handle) { T.setParam(q, 'mask.w', Math.min(3, Math.max(0.02, mask0.w * k)), lt); T.setParam(q, 'mask.h', Math.min(3, Math.max(0.02, mask0.h * k)), lt); return }
+          T.setParam(q, 'mask.x', mask0.x + (dx * Math.cos(an) - dy * Math.sin(an)) / l.w * (q.flipH ? -1 : 1), lt); T.setParam(q, 'mask.y', mask0.y + (dx * Math.sin(an) + dy * Math.cos(an)) / l.h * (q.flipV ? -1 : 1), lt)
         }, 'mascara'); return
       }
       if (handle) {

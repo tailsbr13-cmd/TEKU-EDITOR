@@ -15,7 +15,7 @@ for fase in "" --fx --voz --fundo --ia; do
   for i in 1 2 3 4 5 6; do
     # sem emulador vivo não há o que testar; 124 é tempo esgotado, e um travamento do app se repetiria nas quatro vezes
     [ "$(timeout 10 adb get-state 2> /dev/null)" = device ] || religar $i
-    timeout 20 adb shell pm clear br.teku.editor > /dev/null; app; timeout 420 node tests/e2e/android.mjs $fase; R=$?
+    timeout 20 adb shell pm clear br.teku.editor > /dev/null; timeout 20 adb shell pm grant br.teku.editor android.permission.POST_NOTIFICATIONS; app; timeout 420 node tests/e2e/android.mjs $fase; R=$?
     [ $R -ne 75 ] && [ $R -ne 124 ] && break
     religar $i
   done

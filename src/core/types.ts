@@ -1,7 +1,10 @@
 /** Modelo de dados do projeto. Tempos sempre em segundos na linha do tempo, salvo indicação. */
 export type TrackKind = 'main' | 'layer' | 'text' | 'effect' | 'audio'
 export type ClipType = 'video' | 'image' | 'audio' | 'text' | 'effect'
-export type Ease = 'linear' | 'in' | 'out' | 'inout'
+/** jeito de ir de um ponto ao outro; quatro números são as alças de uma curva livre (x1, y1, x2, y2) */
+export type Ease = 'linear' | 'in' | 'out' | 'inout' | [number, number, number, number]
+/** Valor de um ajuste em um instante (segundos desde o início do clipe). */
+export interface AutoKey { t: number; v: number; ease: Ease }
 
 export interface Track { id: string; kind: TrackKind; name: string; muted: boolean; hidden: boolean; locked: boolean }
 
@@ -56,6 +59,10 @@ export interface Clip {
   /** tratamento de voz: `gain` leva a fala ao volume de referência (medido uma vez), `amount` dosa o conjunto */
   voice?: { on: boolean; amount: number; gain: number }
   tf: Transform; keys: Keyframe[]
+  /** ajustes que mudam ao longo do clipe, pelo caminho do campo: 'adj.brightness', 'effect.amount', 'mask.x' */
+  auto?: Record<string, AutoKey[]>
+  /** clipes agrupados são selecionados e movidos juntos */
+  group?: string
   flipH: boolean; flipV: boolean
   crop: { l: number; t: number; r: number; b: number }
   fit: 'contain' | 'cover'
@@ -65,6 +72,10 @@ export interface Clip {
   chroma: Chroma
   matte?: Matte; mask?: Mask; curves?: Curves; lut?: { assetId: string; amount: number }
   animIn: Anim; animOut: Anim; animLoop: Anim
+  /** liga o som ao vídeo de que ele saiu: os dois são cortados e movidos juntos */
+  link?: string
+  /** partes de um efeito ou animação dividida: onde esta parte começa (`phase`) e a duração do conjunto (`total`), em segundos */
+  phase?: number; total?: number
   /** transição de entrada: une este clipe ao anterior da trilha principal */
   trans?: Transition
   /** em modelos: posição desta mídia na ordem de troca (o clipe fica sem arquivo até alguém usar o modelo) */
@@ -79,6 +90,8 @@ export interface Asset {
   storage: 'app' | 'path'; path?: string; mime: string
   dur: number; w: number; h: number; fps: number; hasAudio: boolean
   generated?: boolean
+  /** o arquivo estava incompleto: `dur` vai só até onde dá para ler */
+  cut?: boolean
   /** versão sem ruído de outro arquivo, a partir do segundo `in` */
   denoiseOf?: { id: string; in: number }
   /** máscara de recorte de outro arquivo, do segundo `in` ao `out` */

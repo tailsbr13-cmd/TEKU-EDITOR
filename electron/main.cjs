@@ -54,6 +54,9 @@ ipcMain.handle('close', async (_e, id, keep) => { const f = open.get(id); if (!f
 ipcMain.handle('media-delete', (_e, n) => fsp.rm(safe(n), { force: true }))
 ipcMain.handle('media-list', () => fsp.readdir(media))
 ipcMain.handle('stat', async (_e, p) => { const s = await fsp.stat(p).catch(() => null); return s && s.isFile() ? { size: s.size } : null })
+// arquivo ao lado de um vídeo que a pessoa acabou de salvar: só vale para caminhos escolhidos por ela nesta sessão
+const exported = new Set()
+ipcMain.handle('export-beside', async (_e, p, ext) => exported.has(p) && ext === 'srt' ? begin(p.replace(/\.[^.\\/]+$/, '') + '.srt') : null)
 ipcMain.handle('export-open', async (_e, name, ext) => {
   let file
   if (process.env.TEKU_EXPORT_DIR) file = path.join(process.env.TEKU_EXPORT_DIR, `${name}.${ext}`)
@@ -63,6 +66,7 @@ ipcMain.handle('export-open', async (_e, name, ext) => {
     if (r.canceled || !r.filePath) return null
     file = r.filePath.toLowerCase().endsWith('.' + ext) ? r.filePath : `${r.filePath}.${ext}`
   }
+  exported.add(file)
   return { id: await begin(file), path: file }
 })
 ipcMain.handle('relink', async (_e, name) => { const r = process.env.TEKU_RELINK ? { filePaths: [process.env.TEKU_RELINK] } : await dialog.showOpenDialog(win, { title: `Localizar ${name}`, properties: ['openFile'] }); if (r.canceled) return null; return { path: r.filePaths[0], size: (await fsp.stat(r.filePaths[0])).size } })

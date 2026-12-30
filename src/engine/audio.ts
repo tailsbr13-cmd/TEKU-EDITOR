@@ -1,6 +1,6 @@
 import { AudioSampleSink, type AudioSample, type Input } from 'mediabunny'
 import type { Asset, Clip, Project } from '../core/types'
-import { end, gainAt, getAsset, hasAudio, isTimed, sourceTime, speedAt } from '../core/timeline'
+import { end, gainAt, getAsset, hasAudio, isTimed, partner, sourceTime, speedAt } from '../core/timeline'
 import { EQ_FREQS } from '../core/factory'
 import { openInput } from '../media/assets'
 import { VoiceEnhancer, Equalizer, Limiter, LOOK, Resampler, silence, SR, varispeed, type Source, type Stereo } from './dsp'
@@ -112,7 +112,8 @@ export class Mixer {
 }
 /** Durante uma transição de vídeo o som dos dois clipes se cruza. */
 function transGain(p: Project, c: Clip): (t: number) => number {
-  if (c.trackId !== p.tracks[0].id) return () => 1
+  // o som separado segue a transição do vídeo a que está ligado
+  if (c.trackId !== p.tracks[0].id) { const v = partner(p, c); if (!v || v.trackId !== p.tracks[0].id || Math.abs(v.start - c.start) > 0.02 || Math.abs(v.dur - c.dur) > 0.02) return () => 1; c = v }
   const main = p.clips.filter(x => x.trackId === c.trackId), i = main.findIndex(x => x.id === c.id), nx = main[i + 1]
   const di = c.trans?.dur ?? 0, dn = nx?.trans?.dur ?? 0
   if (!di && !dn) return () => 1

@@ -37,7 +37,8 @@ export function Editor() {
     addEventListener('keydown', k); return () => removeEventListener('keydown', k)
   }, [])
   const c = T.getClip(p, sel)
-  return <div className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''} ${tool === 'trans' ? 'gallery' : ['font', 'speed', 'beat', 'matte', 'look', 'preset', 'art'].includes(tool ?? '') ? 'tall' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
+  return <div role="main" className={`ed ${over ? 'over' : ''} ${docked ? 'has-lib' : ''} ${side === 'esquerda' ? 'flip' : ''} ${tool === 'trans' ? 'gallery' : ['font', 'speed', 'beat', 'matte', 'look', 'preset', 'art'].includes(tool ?? '') ? 'tall' : ''}`} onDragOver={e => { if (e.dataTransfer.types.includes('Files')) { e.preventDefault(); setOver(true) } else if (e.dataTransfer.types.includes('text/teku')) e.preventDefault() }} onDragLeave={e => { if (!e.relatedTarget) setOver(false) }} onDrop={drop}>
+    <h1 className="sr">{p.name}</h1>
     <nav className="rail" aria-label="Projeto">
       <button onClick={() => void goBack()} aria-label="Voltar" title="Voltar"><ChevronLeft /></button><span className="brand"><Mark size={30} /><b>{p.name}</b></span>
       <button onClick={undo} disabled={!past} aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><Undo2 /></button><button onClick={redo} disabled={!fut} aria-label="Refazer" title="Refazer (Ctrl+Y)"><Redo2 /></button>
@@ -68,7 +69,8 @@ function Split({ kind }: { kind: 'panel' | 'lib' | 'tl' }) {
     if (kind === 'panel') setPrefs({ panelW: lim(o.panelW - dx * flip / o.scale, 250, max) }); else if (kind === 'lib') setPrefs({ libW: lim(o.libW + dx * flip / o.scale, 180, max) }); else setPrefs({ tlH: lim(o.tlH - dy / innerHeight, 0.18, 0.62) })
   }
   const down = (e: React.PointerEvent) => { e.preventDefault(); const o = { ...usePrefs.getState() }, x = e.clientX, y = e.clientY, m = (v: PointerEvent) => by(v.clientX - x, v.clientY - y, o), u = () => { removeEventListener('pointermove', m); removeEventListener('pointerup', u) }; addEventListener('pointermove', m); addEventListener('pointerup', u) }
-  return <div className={`split s-${kind}`} role="separator" tabIndex={0} aria-orientation={kind === 'tl' ? 'horizontal' : 'vertical'} aria-label={kind === 'tl' ? 'Altura da linha do tempo' : kind === 'lib' ? 'Largura da biblioteca' : 'Largura das ferramentas'} onPointerDown={down} onDoubleClick={() => setPrefs(kind === 'tl' ? { tlH: 0.38 } : kind === 'lib' ? { libW: 232 } : { panelW: 316 })}
+  const now = usePrefs(o => Math.round(kind === 'tl' ? o.tlH * 100 : (kind === 'lib' ? o.libW : o.panelW) * o.scale / Math.max(1, innerWidth) * 100))
+  return <div className={`split s-${kind}`} role="separator" tabIndex={0} aria-valuemin={0} aria-valuemax={100} aria-valuenow={now} aria-orientation={kind === 'tl' ? 'horizontal' : 'vertical'} aria-label={kind === 'tl' ? 'Altura da linha do tempo' : kind === 'lib' ? 'Largura da biblioteca' : 'Largura das ferramentas'} onPointerDown={down} onDoubleClick={() => setPrefs(kind === 'tl' ? { tlH: 0.38 } : kind === 'lib' ? { libW: 232 } : { panelW: 316 })}
     onKeyDown={e => { const d = { ArrowLeft: [-16, 0], ArrowRight: [16, 0], ArrowUp: [0, -16], ArrowDown: [0, 16] }[e.key]; if (d) { e.preventDefault(); e.stopPropagation(); by(d[0], d[1], usePrefs.getState()) } }} />
 }
 function Readout() { const t = useClock(20), d = T.projectDur(useStore(s => s.project)!), saved = useStore(s => s.saved); return <span className="time"><b>{time(t, 1)}</b><span>{time(d, 1)}</span><i className={saved ? 'ok' : ''} title={saved ? 'Projeto salvo' : 'Salvando'} /></span> }

@@ -28,7 +28,7 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** Grava arquivos exportados na galeria, compartilha e mantém tarefas longas ativas. */
-@CapacitorPlugin(name = "TekuNative", permissions = { @Permission(alias = "storage", strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }) })
+@CapacitorPlugin(name = "TekuNative", permissions = { @Permission(alias = "storage", strings = { Manifest.permission.WRITE_EXTERNAL_STORAGE }), @Permission(alias = "avisos", strings = { Manifest.permission.POST_NOTIFICATIONS }) })
 public class TekuNative extends Plugin {
     private static final String FOLDER = "TEKU EDITOR";
     private static class Item { Uri uri; OutputStream out; File file; String where; String mime; }
@@ -121,6 +121,16 @@ public class TekuNative extends Plugin {
         getActivity().startActivity(Intent.createChooser(i, "Compartilhar"));
         call.resolve();
     }
+
+    /** Permissão para mostrar o andamento de tarefas longas. A resposta não muda o funcionamento do aplicativo. */
+    @PluginMethod
+    public void notify(PluginCall call) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && getPermissionState("avisos") != PermissionState.GRANTED) requestPermissionForAlias("avisos", call, "notifyReply");
+        else call.resolve();
+    }
+
+    @PermissionCallback
+    private void notifyReply(PluginCall call) { call.resolve(); }
 
     @PluginMethod
     public void busy(PluginCall call) {

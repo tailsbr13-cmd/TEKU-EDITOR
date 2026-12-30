@@ -5,6 +5,7 @@ import type { Asset, Project } from '../src/core/types'
 import { curve0, curveAt, curveTable, parseCube } from '../src/engine/color'
 import { sceneCuts, SILENCE0, silentSpans } from '../src/ai/analyze'
 import { Loudness, VoiceEnhancer } from '../src/engine/dsp'
+import { crew } from '../src/ai/captions'
 import { decodeText, parseSrt, toSrt } from '../src/core/srt'
 import { buildCues, cleanWords, speechWindows } from '../src/ai/segment'
 import { Equalizer, Limiter, LOOK, Resampler, SR, Stretcher, varispeed, type Source, type Stereo } from '../src/engine/dsp'
@@ -241,4 +242,39 @@ describe('proteções da edição', () => {
   })
   it('juntar mantém o que está por cima', () => { const p = proj(6), t = newClip('text', { caption: true, dur: 1, text: 'x', style: style0() }); T.addLayer(p, t, 4); T.splitClip(p, p.clips[0].id, 3); T.joinNext(p, T.mainClips(p)[0].id); expect([t.start, p.clips.length]).toEqual([4, 2]) })
   it('keyframes sobrevivem ao ir para a trilha principal', () => { const p = proj(3), l = vid({ dur: 2 }); l.keys = [{ ...l.tf, t: 0, ease: 'linear' }, { ...l.tf, scale: 2, t: 2, ease: 'linear' }]; T.addLayer(p, l, 1); T.moveClip(p, l.id, 5, p.tracks[0].id); expect(T.isMain(p, l)).toBe(true); expect(T.transformAt(l, 1).scale).toBeCloseTo((l.tf.scale + 2) / 2) })
+})
+describe('precisão de quadro', () => {
+  it('corta e apara de um em um quadro', () => { const p = proj(4), c = p.clips[0], r = T.splitClip(p, c.id, 1)!; expect(T.splitClip(p, r, 1 + 1 / 30)).not.toBeNull(); expect(T.mainClips(p)[1].dur).toBeCloseTo(1 / 30); T.trimClip(p, c.id, 'r', 0); expect(c.dur).toBeCloseTo(1 / 30); expect(T.splitClip(p, c.id, .01)).toBeNull() })
+  it('velocidade, curva, transição e importação caem em quadros inteiros', () => {
+    const p = proj(7, 6, 5), whole = () => T.mainClips(p).every(c => Math.abs(T.end(c) * 30 - Math.round(T.end(c) * 30)) < 1e-6), [a, b, c] = T.mainClips(p); T.setSpeed(p, a.id, 1.37); expect(whole()).toBe(true); T.setRamp(p, b.id, [[0, 1], [.4, 3.3], [1, .7]]); expect(whole()).toBe(true); expect(T.sourceTime(b, T.end(b))).toBeCloseTo(6, 1)
+    c.trans = { type: 'fade', dur: .333 }; T.relayout(p); expect(whole()).toBe(true); const q = newProject('x'); q.assets.push(asset('a', 6.0227)); T.insertMain(q, [vid({ dur: 6.0227 }), vid({ dur: 6.0227 })], 0); expect(T.mainClips(q)[1].start * 30).toBeCloseTo(180, 6)
+  })
+  it('efeito dividido continua de onde parou, e juntar desfaz', () => {
+    const p = proj(8), e = newClip('effect', { dur: 4, effect: { id: 'aproxima', amount: 1, speed: 1, region: false, w: 1, h: 1, feather: 0, round: false } }); T.addLayer(p, e, 1); const r = T.getClip(p, T.splitClip(p, e.id, 2)!)!; expect([e.phase, e.total, r.phase, r.total]).toEqual([0, 4, 1, 4]); const s = T.getClip(p, T.splitClip(p, r.id, 4)!)!; expect(s.phase).toBe(3); T.joinNext(p, r.id); T.joinNext(p, e.id); expect([e.dur, e.total, e.phase]).toEqual([4, undefined, undefined])
+  })
+})
+describe('som ligado ao vídeo', () => {
+  // aplica uma edição como o editor faz: compara o antes e o depois
+  const mk = () => { const p = newProject('x'); p.assets.push(asset('a', 20), asset('b', 20)); for (const k of ['a', 'b']) T.insertMain(p, [newClip('video', { id: k, assetId: k, dur: 10 })], 1e9); T.extractAudio(p, 'b'); return p }, run = (p: Project, f: (p: Project) => void) => { const old = structuredClone(p); f(p); return T.syncLinks(p, old) }
+  const together = (p: Project) => { const vs = p.clips.filter(c => c.type === 'video' && c.link); for (const v of vs) { const a = T.partner(p, v)!; expect(a).toBeDefined(); for (const k of ['start', 'dur', 'in', 'speed'] as const) expect(a[k], k).toBeCloseTo(v[k], 5) } return vs.length }
+  const ops: [string, (p: Project) => void, number][] = [['aparar começo', p => T.trimClip(p, 'b', 'l', 13), 1], ['aparar fim', p => T.trimClip(p, 'b', 'r', 15), 1], ['aparar o anterior', p => T.trimClip(p, 'a', 'l', 2), 1], ['velocidade', p => T.setSpeed(p, 'b', 2), 1], ['curva', p => T.setRamp(p, 'b', [[0, 1], [.5, 3], [1, 1]]), 1], ['dividir', p => { T.splitClip(p, 'b', 14) }, 2], ['mover', p => T.moveClip(p, 'b', 0, p.tracks[0].id), 1], ['congelar', p => { T.insertFreeze(p, 'b', 14, 'img', 2) }, 2], ['duplicar', p => { T.duplicateClip(p, 'b') }, 2], ['cortar trechos', p => { T.cutRanges(p, 'b', [[2, 3], [6, 7]]) }, 3], ['transição', p => { const b = T.mainPositions(p); T.getClip(p, 'b')!.trans = { type: 'fade', dur: 1 }; T.relayout(p, b) }, 1], ['virar camada', p => { p.tracks.push({ id: 'L', kind: 'layer', name: '', muted: false, hidden: false, locked: false }); T.moveClip(p, 'b', 3, 'L') }, 1]]
+  for (const [n, f, k] of ops) it(n, () => { const p = mk(); expect(run(p, f)).toBe(0); expect(together(p)).toBe(k) })
+  it('excluir leva o som junto', () => { const p = mk(); run(p, p => T.deleteClips(p, ['b'])); expect(p.clips.map(c => c.id)).toEqual(['a']) })
+  it('corte em L continua no lugar certo', () => { const p = mk(), a = T.partner(p, T.getClip(p, 'b')!)!; expect(run(p, p => T.trimClip(p, a.id, 'l', 12))).toBe(0); run(p, p => T.trimClip(p, 'a', 'r', 6)); expect([a.start, a.in]).toEqual([8, 2]) })
+  it('mover só o som desfaz a ligação', () => { const p = mk(), a = T.partner(p, T.getClip(p, 'b')!)!; expect(run(p, p => T.moveClip(p, a.id, 15, a.trackId))).toBe(1); expect(p.clips.some(c => c.link)).toBe(false) })
+})
+
+it('reconhecedores em paralelo só onde ajudam', () => { const B = 'whisper-base'; expect([crew(B, 9, true, 8, 8), crew(B, 9, false, 8, 8), crew(B, 9, false, 8, 4), crew(B, 9, false, 8, 2), crew(B, 1, false, 8, 8), crew('whisper-small', 9, false, 8, 8)]).toEqual([1, 3, 2, 1, 1, 1]) })
+describe('ajustes animados e copiar ajustes', () => {
+  const key = (t: number, v: number, ease: 'linear' | 'inout' = 'linear') => ({ t, v, ease })
+  it('valor no tempo, curva livre e clipe calculado', () => {
+    expect(T.valueAt([key(1, 0), key(3, 1)], 2)).toBeCloseTo(.5); expect([T.ease(0, [.3, 0, .3, 1.45]), T.ease(1, [.3, 0, .3, 1.45])]).toEqual([0, 1]); expect(T.ease(.7, [.3, 0, .3, 1.45])).toBeGreaterThan(1); expect(T.ease(.5, [.33, .33, .67, .67])).toBeCloseTo(.5, 2)
+    const c = vid({ dur: 4 }); T.setAuto(c, 'adj.brightness', 0, 0); T.setAuto(c, 'adj.brightness', 4, 1); const l = T.live(c, 4); expect([l.adj.brightness, c.adj.brightness]).toEqual([1, 0]); expect(T.live(vid(), 1).auto).toBeUndefined()
+    T.setParam(c, 'adj.brightness', .3, 4); expect(c.auto!['adj.brightness'].length).toBe(2); T.dropAuto(c, 'adj.brightness', 0); T.dropAuto(c, 'adj.brightness', 4); expect([c.auto, c.adj.brightness]).toEqual([undefined, .3])
+  })
+  it('acompanha dividir, aparar, velocidade e juntar', () => {
+    const p = proj(8), c = p.clips[0]; c.auto = { 'filter.amount': [key(0, 0), key(8, 1)] }; const v = (t: number) => { const x = T.mainClips(p).filter(x => t >= x.start - 1e-6).at(-1)!; return T.valueAt(x.auto!['filter.amount'], t - x.start) }
+    T.splitClip(p, c.id, 2); expect([v(1), v(5)].map(x => +x.toFixed(4))).toEqual([.125, .625]); expect(T.joinLoss(T.mainClips(p)[0], T.mainClips(p)[1])).toEqual([]); T.joinNext(p, c.id); expect(v(5)).toBeCloseTo(.625); T.trimClip(p, c.id, 'l', 2); expect(v(3)).toBeCloseTo(.625); T.setSpeed(p, c.id, 2); expect(v(1.5)).toBeCloseTo(.625)
+  })
+  it('SRT de um trecho começa do zero', () => { const c = newClip('text', { caption: true, start: 5, dur: 2, text: 'Oi' }); expect(toSrt([c], [6, 9])).toContain('00:00:00,000 --> 00:00:01,000'); expect(toSrt([c], [8, 9])).toBe('') })
 })

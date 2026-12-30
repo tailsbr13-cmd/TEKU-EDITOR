@@ -8,7 +8,7 @@ import { st, useStore } from './store'
 import * as A from './actions'
 import { FONT_GROUPS, FONTS, fontDef, fontLabel, nearWeight, WEIGHTS } from './fonts'
 import { setPrefs, usePrefs } from './prefs'
-import { Row, Seg, Slider } from './widgets'
+import { num, Row, Seg, Slider } from './widgets'
 
 const plain = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
 const sty = (f: (s: TextStyle) => void, k = '') => A.edit(x => { x.style ??= style0(); f(x.style) }, k)
@@ -33,7 +33,7 @@ export function FontPicker({ c }: { c: Clip }) {
     {many && <><h3>Peso</h3><div className="weights" role="radiogroup" aria-label="Peso">{def!.w.map(w => <button key={w} role="radio" aria-checked={cur === w} aria-label={WEIGHTS[w]} title={WEIGHTS[w]} className={cur === w ? 'on' : ''} style={{ fontFamily: `"${s.font}"`, fontWeight: w }} onClick={() => sty(x => { x.weight = w; x.bold = w >= 600 })}>Aa<span>{w}</span></button>)}</div></>}
     <Slider label="Tamanho" value={s.size} def={90} min={16} max={320} step={1} fmt={v => `${Math.round(v)}`} onChange={v => sty(x => { x.size = v }, 'fs')} />
     <div className="btns">{!many && <button className={`btn ${cur >= 600 ? 'on' : ''}`} onClick={() => sty(x => { x.bold = weightOf(x) < 600; delete x.weight })}><b>Negrito</b></button>}<button className={`btn ${s.italic ? 'on' : ''}`} onClick={() => sty(x => { x.italic = !x.italic })}><i>Itálico</i></button><button className={`btn ${s.upper ? 'on' : ''}`} onClick={() => sty(x => { x.upper = !x.upper })}>MAIÚSCULAS</button></div>
-    <Slider label="Entre letras" value={s.spacing} min={-5} max={40} step={0.5} fmt={v => v.toFixed(1)} onChange={v => sty(x => { x.spacing = v }, 'ls')} /><Slider label="Entre linhas" value={s.lineHeight} def={1.15} min={0.7} max={2.5} step={0.05} onChange={v => sty(x => { x.lineHeight = v }, 'lh')} />
+    <Slider label="Entre letras" value={s.spacing} min={-5} max={40} step={0.5} fmt={v => num(v, 1)} onChange={v => sty(x => { x.spacing = v }, 'ls')} /><Slider label="Entre linhas" value={s.lineHeight} def={1.15} min={0.7} max={2.5} step={0.05} onChange={v => sty(x => { x.lineHeight = v }, 'lh')} />
     <Row label="Alinhar"><Seg value={s.align} options={[['left', 'Esquerda'], ['center', 'Centro'], ['right', 'Direita']]} onChange={v => sty(x => { x.align = v })} /></Row><Slider label="Largura máxima" value={s.maxWidth} def={0.86} min={0.1} max={1} onChange={v => sty(x => { x.maxWidth = v }, 'mw')} />
     <button className="btn" onClick={() => st().set({ tool: 'look' })}><PaintBucket />Cor, contorno, sombra e fundo</button></>
 }

@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { enablePatches, produce, setAutoFreeze } from 'immer'
 import type { Project } from '../core/types'
-import { getClip, projectDur } from '../core/timeline'
+import { getClip, projectDur, syncLinks } from '../core/timeline'
 import { Player } from '../engine/player'
 import { put, del, pushVersion, saveProject } from '../media/db'
 import { background, ensureVisuals } from '../media/assets'
@@ -75,12 +75,12 @@ function breaksLock(a: Project, b: Project) {
 export function commit(fn: (p: Project) => void, key = '', whole = false): boolean {
   const s = st(); if (!s.project) return false
   const now = Date.now(), merge = key !== '' && key === lastKey && now - lastAt < (whole ? 10000 : 900), base = merge && whole ? s.past.at(-1) ?? s.project : s.project
-  const next = produce(base, d => { fn(d as Project) })
+  let loose = 0; const next = produce(base, d => { fn(d as Project); loose = syncLinks(d as Project, base) })
   if (next === s.project) return true
   if (base.tracks.some(t => t.locked) && breaksLock(base, next)) { alerted(lockedMsg); return false }
   lastKey = key; lastAt = now
   s.set({ project: next, past: merge ? s.past : [...s.past, s.project].slice(-200), future: [] })
-  after(next); return true
+  after(next); if (loose) toast('O som foi desligado do vídeo e agora se move sozinho.'); return true
 }
 /** Troca o arquivo de uma mídia em todo o histórico, para o Desfazer não trazer de volta o endereço antigo. */
 export function rewrite(fn: (p: Project) => void) {

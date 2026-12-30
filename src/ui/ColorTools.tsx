@@ -7,17 +7,19 @@ import { endGesture, toast, useStore } from './store'
 import { addLut, edit } from './actions'
 import { setPrefs, usePrefs } from './prefs'
 import { Chips, Seg, Slider, Toggle } from './widgets'
+import { KSlider } from './Pro'
+import * as T from '../core/timeline'
 
 export const mask0 = (type: MaskType): Mask => ({ type, x: 0, y: 0, w: 0.5, h: type === 'band' ? 0.35 : 0.5, rot: 0, feather: 0.05, round: 0, invert: false })
 export function MaskEd({ c }: { c: Clip }) {
   const m = c.mask, set = (f: (m: Mask) => void, k = '') => edit(x => f(x.mask!), k), on = m && m.type !== 'none', sized = m?.type === 'rect' || m?.type === 'ellipse'
-  return <><Chips items={[['none', 'Sem máscara'], ['rect', 'Retângulo'], ['ellipse', 'Oval'], ['linear', 'Metade'], ['band', 'Faixa']]} value={m?.type ?? 'none'} onPick={t => edit(x => { if (t === 'none') delete x.mask; else if (x.mask) x.mask.type = t as MaskType; else x.mask = mask0(t as MaskType) })} />
+  return <><Chips items={[['none', 'Sem máscara'], ['rect', 'Retângulo'], ['ellipse', 'Oval'], ['linear', 'Metade'], ['band', 'Faixa']]} value={m?.type ?? 'none'} onPick={t => edit(x => { if (t === 'none') { for (const k of Object.keys(x.auto ?? {})) if (k.startsWith('mask.')) T.dropAuto(x, k); delete x.mask } else if (x.mask) x.mask.type = t as MaskType; else x.mask = mask0(t as MaskType) })} />
     {on ? <><p className="hint">Arraste a moldura na prévia para mover e puxe os cantos para redimensionar.</p>
-      <Slider label="Borda suave" value={m.feather} def={0.05} min={0} max={1} onChange={v => set(x => { x.feather = v }, 'mf')} />
-      {sized && <Slider label="Largura" value={m.w} def={0.5} min={0.02} max={2} onChange={v => set(x => { x.w = v }, 'mw')} />}{m.type !== 'linear' && <Slider label="Altura" value={m.h} def={0.5} min={0.02} max={2} onChange={v => set(x => { x.h = v }, 'mh')} />}
+      <KSlider c={c} path="mask.feather" label="Borda suave" value={m.feather} def={0.05} min={0} max={1} onChange={v => set(x => { x.feather = v }, 'mf')} />
+      {sized && <KSlider c={c} path="mask.w" label="Largura" value={m.w} def={0.5} min={0.02} max={2} onChange={v => set(x => { x.w = v }, 'mw')} />}{m.type !== 'linear' && <KSlider c={c} path="mask.h" label="Altura" value={m.h} def={0.5} min={0.02} max={2} onChange={v => set(x => { x.h = v }, 'mh')} />}
       {m.type === 'rect' && <Slider label="Cantos redondos" value={m.round} min={0} max={1} onChange={v => set(x => { x.round = v }, 'mr')} />}
-      <Slider label="Rotação" value={m.rot} min={-180} max={180} step={1} fmt={v => `${Math.round(v)}`} onChange={v => set(x => { x.rot = v }, 'mo')} />
-      <Slider label="Horizontal" value={m.x} min={-1} max={1} onChange={v => set(x => { x.x = v }, 'mx')} /><Slider label="Vertical" value={m.y} min={-1} max={1} onChange={v => set(x => { x.y = v }, 'my')} />
+      <KSlider c={c} path="mask.rot" label="Rotação" value={m.rot} min={-180} max={180} step={1} fmt={v => `${Math.round(v)}`} onChange={v => set(x => { x.rot = v }, 'mo')} />
+      <KSlider c={c} path="mask.x" label="Horizontal" value={m.x} min={-1} max={1} onChange={v => set(x => { x.x = v }, 'mx')} /><KSlider c={c} path="mask.y" label="Vertical" value={m.y} min={-1} max={1} onChange={v => set(x => { x.y = v }, 'my')} />
       <Toggle label="Inverter (esconder o lado de dentro)" on={m.invert} onChange={v => set(x => { x.invert = v })} /></> : <p className="hint">Mostra só uma parte da imagem. O que ficar fora deixa ver a camada de baixo.</p>}</>
 }
 
@@ -53,7 +55,7 @@ export function LutEd({ c }: { c: Clip }) {
   return <><p className="hint">LUTs são tabelas de cor prontas, usadas também no Premiere e no DaVinci Resolve. Abra um arquivo .cube.</p>
     <button className="btn main" onClick={() => void addLut()}><FolderInput />Abrir arquivo .cube</button>
     {list.length > 0 && <Chips items={[['', 'Nenhuma'], ...list.map(l => [l.assetId, l.name] as const)]} value={c.lut?.assetId ?? ''} onPick={id => edit(x => { if (id) x.lut = { assetId: id, amount: x.lut?.amount ?? 1 }; else delete x.lut })} />}
-    {c.lut && <Slider label="Intensidade" value={c.lut.amount} def={1} min={0} max={1} onChange={v => edit(x => { x.lut!.amount = v }, 'la')} />}</>
+    {c.lut && <KSlider c={c} path="lut.amount" label="Intensidade" value={c.lut.amount} def={1} min={0} max={1} onChange={v => edit(x => { x.lut!.amount = v }, 'la')} />}</>
 }
 
 export function MyLooks({ c }: { c: Clip }) {
