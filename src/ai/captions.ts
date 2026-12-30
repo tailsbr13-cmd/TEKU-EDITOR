@@ -93,7 +93,7 @@ export async function transcribe(p: Project, clipId: string | null, model: strin
   on('Preparando o modelo', 0)
   // o primeiro carrega sozinho: se precisar baixar, baixa uma vez só
   try { await load(team[0], true) }
-  catch (e) { team.forEach(w => w.close()); if ((e as Error).name === 'AbortError') throw e; throw new Error(model.includes('small') ? 'Não foi possível baixar o modelo. Verifique a internet e tente novamente.' : `Não foi possível carregar o modelo de fala: ${(e as Error).message}`) }
+  catch (e) { team.forEach(w => w.close()); if ((e as Error).name === 'AbortError') throw e; console.error('modelo de fala', e); throw new Error(model.includes('small') ? 'Não foi possível baixar o modelo. Verifique a internet e tente novamente.' : `Não foi possível carregar o modelo de fala: ${(e as Error).message}`) }
   let next = 0, ready = spans.filter((_, i) => resume.done.has(i)).length
   const tell = () => on(`Transcrevendo: ${ready} de ${spans.length} trechos`, ready / spans.length); tell()
   const work = async (w: Whisper, extra: boolean) => {

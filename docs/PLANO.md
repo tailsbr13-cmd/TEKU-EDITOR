@@ -1,6 +1,6 @@
 # TEKU EDITOR: auditoria, mercado e plano
 
-Atualizado em 30/12/2026, versão 1.6.1. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
+Atualizado em 30/12/2026, versão 1.7.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
 
 ## 1. Auditoria da versão 1.0
 
@@ -152,3 +152,15 @@ Fontes: [Sapphire](https://www.borisfx.com/products/sapphire/), [Universe](https
 - ✅ Keyframes são mantidos ao levar uma camada para a trilha principal.
 - ✅ "Localizar" funciona no Windows, no Android e no navegador, sem reabrir o editor e sem perder o Desfazer.
 - ✅ A limpeza automática não toca em mídia que está sendo importada.
+
+## Correções da auditoria: arquivo final, precisão, acabamento e recursos profissionais (1.7.0)
+
+- ✅ Vídeo exportado na faixa de cor padrão (BT.709 limitada). O quadro é convertido para YUV na placa de vídeo, em `Compositor.pack`.
+- ✅ HDR: prévia e arquivo usam a mesma conversão. ✅ Limitador de som com leitura antecipada, sem distorção.
+- ✅ Vídeo pronto não se perde se a cópia para a galeria falhar: fica guardado e a tela inicial oferece salvar de novo.
+- ✅ Cortes de um quadro; velocidade, transições e importação sempre em quadros inteiros. ✅ Efeito dividido continua de onde parou.
+- ✅ Som separado fica ligado ao vídeo (`syncLinks`), com corte em L e J. ✅ Narração desconta os atrasos e pode ser descartada.
+- ✅ Android: legendas com até 3 reconhecedores em paralelo, aplicativo reabre se o motor da tela cair, aviso de andamento.
+- ✅ Ajustes animados com curva livre, copiar ajustes, grupos, exportar só um trecho, clipes pelo teclado.
+- ✅ Modelos de IA conferidos por impressão digital (`scripts/modelos.json`). Ações divididas por assunto em `src/ui/acts`.
+- ⬜ Assinatura própria e certificado do Windows: última etapa, antes de publicar.

@@ -13,9 +13,13 @@ self.onmessage = async (e: MessageEvent<{ id: number; type: 'load' | 'run'; mode
   const { id, type, model } = e.data
   try {
     if (loaded !== model) {
+      // só o modelo Rápido vem no aplicativo; procurar o outro ali devolve uma página comum em vez de "não existe"
+      env.allowLocalModels = !model.includes('small')
       await pipe?.dispose(); pipe = null
       const files = new Map<string, { l: number; t: number }>()
       const load = () => pipeline('automatic-speech-recognition', model, {
+        // o modelo baixado sob demanda fica preso à versão conferida: uma troca na origem não chega ao aplicativo
+        ...(model.includes('small') ? { revision: '65caa70f294b46e1c33ff820aae6b16d048ab818' } : {}),
         device: 'wasm', dtype: { encoder_model: 'q8', decoder_model_merged: 'q8' },
         progress_callback: (p: { status: string; file?: string; loaded?: number; total?: number }) => {
           if (p.status !== 'progress' || !p.file || !p.total) return

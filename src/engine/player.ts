@@ -118,6 +118,7 @@ export class Player {
     if (this.time >= projectDur(p)) { this.time = projectDur(p); this.pause(); this.onTime?.(this.time); return }
     // menos de ~14 quadros por segundo, ou som atrasado, por mais de 1 s: reduz a resolução da prévia
     const tick = performance.now(), gap = this.lastTick ? Math.min(1000, tick - this.lastTick) : 16; this.lastTick = tick
+    if (gap > 150) this.reserve = 2 // tela lenta: mais som pronto antes que ele falte
     this.pace += (gap - this.pace) * 0.15; this.late = this.pace > 72 ? this.late + gap : 0
     if (this.slow < 2 && this.late > 1000) { this.slow = this.slow ? 2 : 1; this.late = 0; this.onSlow?.() }
     // som primeiro: com pouca reserva, a imagem abre mão de quadros para o processador dar conta do áudio
