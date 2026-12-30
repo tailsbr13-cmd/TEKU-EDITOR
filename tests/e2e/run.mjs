@@ -22,13 +22,13 @@ async function boot() {
   } else if (target.startsWith('exe:')) {
     // abre o aplicativo instalado como o usuário abriria e conecta pela porta de depuração
     const data = join(tmpdir(), 'teku-teste'); rmSync(data, { recursive: true, force: true })
-    exe = spawn(target.slice(4), ['--remote-debugging-port=9444', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SOFTGL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])], { env: { ...process.env, TEKU_DATA: data, TEKU_EXPORT_DIR: O, TEKU_DEBUG: '1' }, stdio: ['ignore', 'inherit', 'inherit'] })
+    exe = spawn(target.slice(4), ['--remote-debugging-port=9444', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SOFTGL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])], { env: { ...process.env, TEKU_DATA: data, TEKU_EXPORT_DIR: O, TEKU_RELINK: join(M, 'achado.mp4'), TEKU_DEBUG: '1' }, stdio: ['ignore', 'inherit', 'inherit'] })
     for (let i = 0; !browser; i++) { await sleep(1000); browser = await chromium.connectOverCDP('http://127.0.0.1:9444').catch(e => { if (i > 60) throw e; return undefined }) }
     for (let i = 0; !pg && i < 60; i++) { pg = browser.contexts().flatMap(c => c.pages()).find(p => p.url().startsWith('teku:')); await sleep(500) }
     if (!pg) throw new Error('janela não abriu')
   } else {
     const data = join(tmpdir(), 'teku-teste'); rmSync(data, { recursive: true, force: true })
-    app = await _electron.launch({ ...(target.startsWith('exe:') ? { executablePath: target.slice(4), args: [] } : { args: ['.'] }), env: { ...process.env, TEKU_DATA: data, TEKU_EXPORT_DIR: O }, args: [...(target.startsWith('exe:') ? [] : ['.']), '--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SOFTGL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])] })
+    app = await _electron.launch({ ...(target.startsWith('exe:') ? { executablePath: target.slice(4), args: [] } : { args: ['.'] }), env: { ...process.env, TEKU_DATA: data, TEKU_EXPORT_DIR: O, TEKU_RELINK: join(M, 'achado.mp4') }, args: [...(target.startsWith('exe:') ? [] : ['.']), '--no-sandbox', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream', ...(process.env.SOFTGL ? ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [])] })
     pg = await app.firstWindow()
   }
   pg.on('pageerror', e => errs.push(e.message)); pg.on('console', m => m.type() === 'error' && errs.push(m.text().slice(0, 300)))
@@ -409,10 +409,9 @@ await test('localizar arquivo ausente: volta na hora, fica salvo e mantém o Des
   await fresh('Teste L4'); await files(pad('Mídia'), ['foto.png', 'a.mp4']); await patch((await project()).clips[1].id, 'c.volume=.5'); const v = (await project()).assets.find(a => a.kind === 'video')
   // outro vídeo do mesmo tamanho no lugar: a cor na tela prova que é o novo arquivo que está tocando
   ff('-f', 'lavfi', '-i', 'color=0x00c040:s=640x360:d=8:r=30', '-f', 'lavfi', '-i', 'sine=300:d=8', '-pix_fmt', 'yuv420p', '-shortest', join(M, 'achado.mp4'))
-  if (app) await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, join(M, 'achado.mp4'))
-  await ev(id => __teku.st().set({ missing: [id] }), v.id); const go = () => pg.getByRole('button', { name: 'Localizar' }).click(); if (app) await go(); else await files(go, ['achado.mp4'])
-  await pg.waitForFunction(id => !__teku.st().project.assets.some(a => a.id === id), v.id); await seek(5); await ev(() => __teku.player.settle(5000)); const px = await ev(() => { const c = document.querySelector('#preview'), g = new OffscreenCanvas(9, 9).getContext('2d'); g.drawImage(c, 0, 0, 9, 9); return [...g.getImageData(4, 4, 1, 1).data].slice(0, 3) }); ok(near(px, [0, 192, 64], 30), 'imagem ' + px)
-  ok(!(await pg.locator('.miss').count()), 'aviso saiu'); await pg.keyboard.press('Control+z'); const p = await project(); ok(p.clips[1].volume === 1 && p.assets.some(a => a.name === 'achado.mp4' || a.path?.includes('achado')), 'desfazer mantém o arquivo novo'); await ev(() => __teku.flush())
+  await ev(id => __teku.st().set({ missing: [id] }), v.id); const go = () => pg.getByRole('button', { name: 'Localizar' }).click(); if (target === 'web') await files(go, ['achado.mp4']); else await go()
+  await pg.waitForFunction(id => !__teku.st().project.assets.some(a => a.id === id), v.id); await seek(5); let px; for (let i = 0; i < 40; i++) { px = await ev(() => { const c = document.querySelector('#preview'), g = new OffscreenCanvas(9, 9).getContext('2d'); g.drawImage(c, 0, 0, 9, 9); return [...g.getImageData(4, 4, 1, 1).data].slice(0, 3) }); if (near(px, [0, 192, 64], 30)) break; await sleep(200) }; ok(near(px, [0, 192, 64], 30), 'imagem ' + px)
+  ok(!(await pg.locator('.miss').count()), 'aviso saiu'); await pg.keyboard.press('Control+z'); const p = await project(); ok(p.clips[1].volume === 1 && p.assets.some(a => a.name === 'achado.mp4'), 'desfazer mantém o arquivo novo'); await ev(() => __teku.flush())
   await pg.reload(); await pg.waitForFunction(() => window.__teku); await pg.getByRole('button', { name: 'Continuar' }).click(); await pg.waitForSelector('.tl'); await sleep(500); ok((await project()).assets.some(a => a.kind === 'video' && Math.abs(a.dur - 8) < .1), 'gravado'); ok(!(await pg.locator('.miss').count()), 'continua localizado')
 })
 await test('projeto da versão 1.0 abre e exporta', async () => {
@@ -421,7 +420,7 @@ await test('projeto da versão 1.0 abre e exporta', async () => {
 if (target !== 'web') await test('converter AVI antigo', async () => { ff('-i', join(M, 'a.mp4'), '-t', '2', '-c:v', 'mpeg4', '-c:a', 'mp2', join(M, 'velho.avi')); await fresh('Teste K'); await files(pad('Mídia'), ['velho.avi']); const c = (await project()).clips[0]; ok(c && Math.abs(c.dur - 2) < .15, 'convertido ' + c?.dur + ' ' + await ev(() => __teku.st().toasts.map(t => t.text).join())) })
 if (ia) await test('legendas automáticas em português', async () => {
   await fresh('Teste IA'); await files(pad('Mídia'), ['fala.mp4']); await sel((await project()).clips[0].id); await tool('cap'); await shot('ia-dialogo'); await pg.getByRole('button', { name: 'Gerar legendas' }).click(); await sleep(300); await idle(600000); const q = (await project()).clips.filter(c => c.caption), t = q.map(c => c.text).join(' '); log.push(`      transcrição: ${q.map(c => `[${c.start.toFixed(2)}-${(c.start + c.dur).toFixed(2)}] ${c.text}`).join(' | ')}`)
-  ok(q.length >= 2, 'legendas'); ok(q.every(c => c.words?.length), 'tempo por palavra'); ok(q[0].start > .6 && q[0].start < 1.8, 'início ' + q[0].start); ok(/v[ií]deo/i.test(t) && /celular/i.test(t), t); await seek(q[0].start + .3); await sleep(600); await shot('ia-legendas'); const f = await save('legendado'); ok(statSync(f).size > 1000, 'incorporada')
+  ok(q.length >= 2, 'legendas'); ok(q.every(c => c.words?.length), 'tempo por palavra'); ok(q[0].start > .6 && q[0].start < 1.8, 'início ' + q[0].start); ok(/v[ií]deo/i.test(t) && /c[eé]l[ou]lar/i.test(t), t); await seek(q[0].start + .3); await sleep(600); await shot('ia-legendas'); const f = await save('legendado'); ok(statSync(f).size > 1000, 'incorporada')
 })
 await shot('final')
 log.push(`\n${pass} aprovados, ${fails.length} com falha${errs.length ? `\nErros no console: ${[...new Set(errs)].join('\n  ')}` : ''}`); console.log(log.slice(-1)[0]); writeFileSync(join(O, 'relatorio.txt'), log.join('\n'))

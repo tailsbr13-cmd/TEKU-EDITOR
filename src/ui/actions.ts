@@ -153,7 +153,7 @@ export async function relink(assetId: string) {
   } else {
     let r: Asset | null | undefined
     if (desktop) {
-      const x = await desktop.relink(a.name); if (!x) return; r = { ...a, id: uid(), storage: 'path', path: x.path, size: x.size }
+      const x = await desktop.relink(a.name); if (!x) return; r = { ...a, id: uid(), storage: 'path', name: x.path.split(/[\\/]/).pop()!, path: x.path, size: x.size }
       try { await probe(r) } catch (e) { return toast((e as Error).message, 'erro') }
     } else {
       const [f] = await pickFiles(a.kind === 'video' ? ACCEPT.video : a.kind === 'audio' ? ACCEPT.audio : 'image/*', false); if (!f) return

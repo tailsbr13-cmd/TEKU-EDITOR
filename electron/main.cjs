@@ -65,7 +65,7 @@ ipcMain.handle('export-open', async (_e, name, ext) => {
   }
   return { id: await begin(file), path: file }
 })
-ipcMain.handle('relink', async (_e, name) => { const r = await dialog.showOpenDialog(win, { title: `Localizar ${name}`, properties: ['openFile'] }); if (r.canceled) return null; return { path: r.filePaths[0], size: (await fsp.stat(r.filePaths[0])).size } })
+ipcMain.handle('relink', async (_e, name) => { const r = process.env.TEKU_RELINK ? { filePaths: [process.env.TEKU_RELINK] } : await dialog.showOpenDialog(win, { title: `Localizar ${name}`, properties: ['openFile'] }); if (r.canceled) return null; return { path: r.filePaths[0], size: (await fsp.stat(r.filePaths[0])).size } })
 ipcMain.handle('reveal', (_e, p) => shell.showItemInFolder(p))
 
 let job = null
