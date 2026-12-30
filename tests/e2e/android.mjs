@@ -45,7 +45,8 @@ if (fase === '--voz') {
     await ev(`(__teku.example(),0)`); await sleep(1500); await idle(); for (let i = 0; i < 40 && !(await ev('!!__teku.st().project')); i++) await sleep(500); ok(await ev('__teku.st().project.clips.length') > 8, 'exemplo'); await sleep(1500); shot('exemplo'); return `${s} s para criar os sons`
   })
 } else if (fase === '--fx') {
-  await test('importar vídeo', async () => { const f = await send('a.mp4'); await ev(`(__teku.actions.importFiles([${f}],"main"),0)`); await sleep(1200); await idle(); ok(await ev('__teku.st().project.clips.length') === 1, 'clipe'); await sleep(2500) })
+  // foto, e não vídeo: o decodificador H.264 do emulador roda na máquina hospedeira e derruba o emulador inteiro
+  await test('importar foto', async () => { const f = await send('pessoa.png'); await ev(`(__teku.actions.importFiles([${f}],"main"),0)`); await sleep(1200); await idle(); ok(await ev('__teku.st().project.clips.length') === 1, 'clipe'); await sleep(2500) })
   await test('todos os efeitos e transições compilam na placa de vídeo do aparelho', async () => {
     // em lotes: o emulador é lento e cada resposta tem tempo máximo. Lotes já aprovados ficam anotados: se o emulador cair, o teste segue do seguinte
     const PROG = `${O}/fx-feito.json`; let feito = {}; try { feito = JSON.parse(readFileSync(PROG, 'utf8')) } catch { /* primeira vez */ }

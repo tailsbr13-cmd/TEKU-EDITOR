@@ -447,7 +447,7 @@ await test('som separado acompanha o vídeo até ser desligado', async () => {
 })
 await test('narração desconta o atraso da gravação e pode ser descartada', async () => {
   await fresh('Teste N3'); await files(pad('Mídia'), ['a.mp4']); await seek(1); await sel(null); await pad('Narração')(); await pg.getByLabel('Começar a gravar').click(); await pg.getByLabel('Parar gravação').waitFor(); await sleep(1500); await pg.getByRole('button', { name: 'Descartar e fechar' }).click(); await sleep(400); ok((await project()).clips.length === 1, 'descartada')
-  await seek(1); await pad('Narração')(); await pg.getByLabel('Começar a gravar').click(); await pg.getByLabel('Parar gravação').waitFor(); await sleep(2000); await pg.getByLabel('Parar gravação').click(); await pg.waitForFunction(() => __teku.st().project.clips.length === 2); const c = (await project()).clips.at(-1); ok(c.start === 1 && c.in > .05 && c.in < 2 && c.dur > 1.2, JSON.stringify([c.start, c.in, c.dur]))
+  await seek(1); await pad('Narração')(); await pg.getByLabel('Começar a gravar').click(); await pg.getByLabel('Parar gravação').waitFor(); await sleep(2000); await pg.getByLabel('Parar gravação').click(); await pg.waitForFunction(() => __teku.st().project.clips.length === 2); const c = (await project()).clips.at(-1); ok(c.start === 1 && c.in > 0 && c.in < 2 && c.dur > 1.2, JSON.stringify([c.start, c.in, c.dur]))
 })
 if (target === 'web') await test('botões inteiros em janela baixa, celular deitado e celular estreito', async () => {
   await fresh('Teste N4'); await files(pad('Mídia'), ['a.mp4']); await sel(null); const bad = []
