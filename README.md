@@ -54,7 +54,7 @@ Os testes ponta a ponta operam a interface, exportam vídeos e conferem quadros,
 
 ## Assinatura do Android
 
-`android/teku-dev.keystore` é uma chave **de desenvolvimento, pública**: mantém a mesma assinatura entre versões para que atualizar não apague projetos. Antes de distribuir para outras pessoas, crie uma chave privada e cadastre os segredos `TEKU_KEYSTORE_BASE64`, `TEKU_KEYSTORE_PASSWORD`, `TEKU_KEY_ALIAS` e `TEKU_KEY_PASSWORD` no repositório. Quem já instalou com a chave antiga precisará exportar os projetos (`.teku`) antes de trocar.
+`android/teku-dev.keystore` é uma chave **de teste, pública**: serve só para as versões de avaliação. Para distribuir, crie a chave própria com `scripts/criar-chave.ps1` e cadastre os segredos `TEKU_KEYSTORE_BASE64` e `TEKU_KEYSTORE_PASSWORD` no repositório. O passo a passo está em [docs/PLAY-STORE.md](docs/PLAY-STORE.md). Quem já instalou a versão de teste precisa exportar os projetos (`.teku`) antes de trocar.
 
 ## Componentes de terceiros
 

@@ -9,6 +9,7 @@ declare const __VERSAO__: string
 
 export const About = ({ close }: { close: () => void }) => <Modal title="Sobre" onClose={close}><div className="about"><Mark size={132} /><h1>TEKU <span>EDITOR</span></h1><p>Versão {__VERSAO__} para {desktop ? 'Windows' : isTouch ? 'Android' : 'navegador'}</p></div>
   <p className="hint">Seus vídeos ficam neste aparelho. Remoção de ruído e legendas e recorte de fundo também rodam aqui; só o modelo “Preciso” das legendas é baixado da internet, uma vez.</p>
+  <p className="hint"><b>Privacidade:</b> o TEKU EDITOR não coleta nem envia dados pessoais, e não tem cadastro, anúncios nem rastreamento. O microfone só é usado enquanto você grava uma narração. O modelo “Preciso” vem do serviço Hugging Face, que recebe apenas os dados técnicos do download, como o endereço IP.</p>
   <p className="hint">Feito com Mediabunny, RNNoise, Whisper, ONNX Runtime, Transformers.js, React, Electron, Capacitor e ícones Lucide. O recorte de fundo usa MODNet e U²-Net (Apache-2.0). O FFmpeg (GPL-3.0) converte formatos antigos no Windows.</p><Licenses /></Modal>
 
 function Licenses() {

@@ -47,6 +47,14 @@ jobs:
         with: { name: TEKU-EDITOR-Windows, path: "release/*.exe", compression-level: 0, if-no-files-found: error }
       - run: choco install ffmpeg -y --no-progress > $null
       - uses: ./.github/actions/voz
+      - name: Testar o criador da chave do Android
+        shell: powershell
+        run: |
+          $env:TEKU_TESTE_SENHA = [guid]::NewGuid().ToString(); $d = Join-Path $env:RUNNER_TEMP 'chave'
+          powershell -NoProfile -ExecutionPolicy Bypass -File scripts/criar-chave.ps1 -Pasta $d; if ($LASTEXITCODE) { exit 1 }
+          [IO.File]::WriteAllBytes("$d\volta.keystore", [Convert]::FromBase64String((Get-Content "$d\para-o-github.txt" -Raw)))
+          keytool -list -keystore "$d\volta.keystore" -storepass:env TEKU_TESTE_SENHA -alias teku; if ($LASTEXITCODE) { exit 1 }
+          Remove-Item -Recurse -Force $d
       - name: Instalar e testar o .exe
         shell: bash
         run: |
@@ -78,17 +86,23 @@ jobs:
       - uses: actions/cache@v4
         with: { path: public/models, key: whisper-base-v1 }
       - run: npm run models && npm run android:sync
+      # com a chave própria cadastrada nos segredos do repositório, tudo sai assinado com ela; sem ela, vale a de teste
       - name: Assinatura própria (opcional)
-        if: env.KS != ''
-        env: { KS: '${{ secrets.TEKU_KEYSTORE_BASE64 }}' }
+        env: { KS: '${{ secrets.TEKU_KEYSTORE_BASE64 }}', SENHA: '${{ secrets.TEKU_KEYSTORE_PASSWORD }}' }
         run: |
-          echo "$KS" | base64 -d > "$RUNNER_TEMP/teku.keystore"
-          { echo "TEKU_KEYSTORE=$RUNNER_TEMP/teku.keystore"; echo "TEKU_KEYSTORE_PASSWORD=${{ secrets.TEKU_KEYSTORE_PASSWORD }}"; echo "TEKU_KEY_ALIAS=${{ secrets.TEKU_KEY_ALIAS }}"; echo "TEKU_KEY_PASSWORD=${{ secrets.TEKU_KEY_PASSWORD }}"; } >> "$GITHUB_ENV"
-      - name: Compilar APK
+          [ -n "$KS" ] || { echo "Sem chave própria: usando a de teste."; exit 0; }
+          printf '%s' "$KS" | tr -d '\r\n ' | base64 -d > "$RUNNER_TEMP/teku.keystore"
+          keytool -list -keystore "$RUNNER_TEMP/teku.keystore" -storepass:env SENHA -alias teku > /dev/null || { echo "::error::A chave ou a senha cadastrada nos segredos não confere."; exit 1; }
+          { echo "TEKU_KEYSTORE=$RUNNER_TEMP/teku.keystore"; echo "TEKU_KEYSTORE_PASSWORD=$SENHA"; } >> "$GITHUB_ENV"
+      - name: Compilar APK e pacote da Play Store
         run: |
-          mkdir -p release; chmod +x android/gradlew; cd android; V=$(node -p "require('../package.json').version")
+          mkdir -p release loja; chmod +x android/gradlew; cd android; V=$(node -p "require('../package.json').version")
           TEKU_INSPECT=true ./gradlew assembleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/teste.apk
-          ./gradlew assembleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/TEKU-EDITOR-$V.apk; ls -la ../release
+          ./gradlew assembleRelease bundleRelease --no-daemon -q; cp app/build/outputs/apk/release/app-release.apk ../release/TEKU-EDITOR-$V.apk; ls -la ../release app/build/outputs/bundle/release
+          # o pacote da loja só é entregue com a chave própria: assinado com a de teste, prenderia o aplicativo a uma chave pública
+          if [ -n "$TEKU_KEYSTORE" ]; then cp app/build/outputs/bundle/release/app-release.aab ../loja/TEKU-EDITOR-$V.aab; fi
+      - uses: actions/upload-artifact@v4
+        with: { name: TEKU-EDITOR-Play-Store, path: "loja/*.aab", compression-level: 0, if-no-files-found: ignore }
       - uses: actions/upload-artifact@v4
         with: { name: TEKU-EDITOR-Android, path: "release/TEKU-EDITOR-*.apk", compression-level: 0, if-no-files-found: error }
       - run: |

@@ -27,8 +27,8 @@ android {
             def ks = System.getenv('TEKU_KEYSTORE')
             storeFile file(ks ?: '../teku-dev.keystore')
             storePassword ks ? System.getenv('TEKU_KEYSTORE_PASSWORD') : 'teku-dev'
-            keyAlias ks ? System.getenv('TEKU_KEY_ALIAS') : 'teku'
-            keyPassword ks ? System.getenv('TEKU_KEY_PASSWORD') : 'teku-dev'
+            keyAlias 'teku'
+            keyPassword ks ? System.getenv('TEKU_KEYSTORE_PASSWORD') : 'teku-dev'
         }
     }
     buildTypes {
