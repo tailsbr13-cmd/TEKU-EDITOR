@@ -122,7 +122,7 @@ jobs:
           ram-size: 4096M
           heap-size: 576M
           disk-size: 8G
-          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim
+          emulator-options: -no-window -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim
           script: |
             sleep 45
             adb install -r release/teste.apk

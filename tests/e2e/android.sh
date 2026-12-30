@@ -1,12 +1,13 @@
 #!/bin/sh
 # Testa o APK instalado. As partes pesadas rodam em separado: a carga de CPU às vezes derruba o emulador
 # (não o aplicativo) nas máquinas do GitHub; nesse caso ele é religado e o teste, repetido.
+# O modo swiftshader_indirect caía sempre ao trocar de efeito (falha de memória no próprio emulador, 7 de 7); com swangle_indirect, nenhuma queda.
 O=tests/e2e/out; mkdir -p $O
 app() { timeout 20 adb shell am force-stop br.teku.editor; timeout 20 adb shell monkey -p br.teku.editor -c android.intent.category.LAUNCHER 1 > /dev/null 2>&1; }
 registro() { adb logcat -v time > $O/logcat.txt 2>&1 & L=$!; }
 religar() {
   echo "== o emulador caiu; religando (tentativa $1)"; kill $L 2> /dev/null; pkill -9 qemu-system 2> /dev/null; sleep 3; adb kill-server
-  "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim > $O/emulador.txt 2>&1 &
+  "$ANDROID_HOME/emulator/emulator" -port 5554 -avd test -no-window -gpu swangle_indirect -no-snapshot -noaudio -no-boot-anim > $O/emulador.txt 2>&1 &
   timeout 180 adb wait-for-device; for k in $(seq 60); do [ "$(timeout 5 adb shell getprop sys.boot_completed 2> /dev/null | tr -d '\r')" = 1 ] && break; sleep 3; done; sleep 30; registro
 }
 registro; rm -f $O/fx-feito.json
