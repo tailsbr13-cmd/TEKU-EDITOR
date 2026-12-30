@@ -41,8 +41,8 @@ export function live(box: () => HTMLElement | null, draw: (id: string, t: number
   }
   raf = requestAnimationFrame(tick); return () => cancelAnimationFrame(raf)
 }
-/** Quadro atual do vídeo; com o projeto vazio, uma paisagem desenhada na hora. */
-async function scene(hide?: string): Promise<Still> { return player.still(360, hide) ?? createImageBitmap(await (await import('./Create')).scenery(0, 640, 360)) }
+/** Quadro atual do vídeo, depois de carregado; com o projeto vazio, uma paisagem desenhada na hora. */
+async function scene(hide?: string): Promise<Still> { if (!player.playing) await player.settle(3000); return player.still(360, hide) ?? createImageBitmap(await (await import('./Create')).scenery(0, 640, 360)) }
 
 function Cards({ list, on, pick, twice, box }: { list: Item[]; on: string; pick: (x: Item) => void; twice?: (x: Item) => void; box: React.RefObject<HTMLDivElement | null> }) {
   const favs = usePrefs(s => s.favFx)
