@@ -72,6 +72,8 @@ export class Compositor {
     for (const c of p.clips) {
       const f = c.effect && fxDef(c.effect.id), t = c.trans && trDef(c.trans.type)
       const l: [string, () => string][] = []; if (f) l.push(['fx:' + f.id, () => fxShader(SH.HEAD, f)]); if (t) l.push(['tr:' + t.id, () => trShader(SH.HEAD, t)])
+      if (c.effect && !f) { const n = SH.fxIndex(c.effect.id); if (n >= 0) l.push(['fx-' + n, () => SH.branch(SH.EFFECT, n)]) }
+      if (c.trans && !t) { const n = SH.transIndex(c.trans.type); l.push(['tr-' + n, () => SH.branch(SH.TRANS, n)]) }
       for (const [k, s] of l) if (!this.progs.has(k) && !this.pend.has(k) && !this.broken.has(k)) { if (++n > 4) return; this.begin(k, s()) }
     }
     this.warmed = p
@@ -230,9 +232,10 @@ export class Compositor {
     const src = this.fbo('fxsrc', W, H); this.copy(acc.tex, src, W, H)
     const def = fxDef(e.id); if (def) return this.libFx(def, c, t, src, acc, W, H, an, tf)
     const bl = e.id === 'blur' ? this.blur(src.tex, W, H, e.amount * e.amount * 0.07 * Math.min(W, H) + 1, 'fx') : src.tex
-    this.target(acc, W, H); const pr = this.prog('effect', SH.EFFECT), u = pr.u
+    const n = SH.fxIndex(e.id), pr = n < 0 ? null : this.lib('fx-' + n, () => SH.branch(SH.EFFECT, n)); if (!pr) return
+    this.target(acc, W, H); gl.disable(gl.BLEND); const u = pr.u
     this.bind(0, src.tex, u.t); this.bind(1, bl, u.bl)
-    gl.uniform1i(u.ty, SH.fxIndex(e.id)); const [k, T] = onBeat(e, lt); gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.ar, W / H); gl.uniform2f(u.px, 1 / W, 1 / H)
+    const [k, T] = onBeat(e, lt); gl.uniform1f(u.k, k); gl.uniform1f(u.T, T); gl.uniform1f(u.ar, W / H); gl.uniform2f(u.px, 1 / W, 1 / H)
     this.region(u, c, an, tf)
     this.quad(pr, W, H)
   }
@@ -281,8 +284,8 @@ export class Compositor {
         const [x, y] = cs.slice(-2), A = this.fbo('ta', W, H), B = this.fbo('tb', W, H)
         this.clear(A, p.bg.color); this.layer(p, x, t, A, W, H, fp, true)
         this.clear(B, p.bg.color); this.layer(p, y, t, B, W, H, fp, true)
-        const td = trDef(y.trans!.type), own = td && this.lib('tr:' + td.id, () => trShader(SH.HEAD, td)), pr = own || this.prog('trans', SH.TRANS)
-        this.target(acc, W, H); gl.disable(gl.BLEND); this.bind(0, A.tex, pr.u.a); this.bind(1, B.tex, pr.u.b); if (!own) gl.uniform1i(pr.u.ty, SH.transIndex(y.trans!.type)); gl.uniform1f(pr.u.ar, W / H)
+        const td = trDef(y.trans!.type), n = SH.transIndex(y.trans!.type), pr = (td ? this.lib('tr:' + td.id, () => trShader(SH.HEAD, td)) : this.lib('tr-' + n, () => SH.branch(SH.TRANS, n))) ?? this.prog('tr-0', SH.branch(SH.TRANS, 0))
+        this.target(acc, W, H); gl.disable(gl.BLEND); this.bind(0, A.tex, pr.u.a); this.bind(1, B.tex, pr.u.b); gl.uniform1f(pr.u.ar, W / H)
         gl.uniform1f(pr.u.k, Math.min(1, Math.max(0, (t - y.start) / y.trans!.dur))); this.quad(pr, W, H)
         return
       }

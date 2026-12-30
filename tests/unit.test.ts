@@ -187,3 +187,12 @@ describe('biblioteca de efeitos e transições', () => {
   })
   it('nada pisca mais de 3 vezes por segundo na velocidade normal', () => { expect(EFFECTS.filter(e => e.flash).map(e => fxDef(e.id)?.cyc ?? 3).every(c => c <= 3)).toBe(true) })
 })
+
+import { branch, EFFECT, TRANS } from '../src/engine/shaders'
+describe('programas antigos separados', () => {
+  it.each([['efeitos', EFFECT, 17], ['transições', TRANS, 26]] as const)('%s: cada tipo sai com um ramo só e chaves fechadas', (_, src, n) => {
+    const all = new Set<string>(); for (let i = 0; i < n; i++) { const s = branch(src, i); all.add(s.replace(/const int ty=\d+;/, '')); expect(s).toContain(`const int ty=${i};`); expect(s).not.toContain('uniform int ty'); expect(s).not.toMatch(/if\(ty==/); expect(s.split('{').length, `chaves ${i}`).toBe(s.split('}').length); expect(s.split('(').length).toBe(s.split(')').length) }
+    // Preto e Branco dividem o mesmo ramo
+    expect(all.size).toBe(n === 26 ? 25 : 17)
+  })
+})

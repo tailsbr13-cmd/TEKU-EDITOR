@@ -137,7 +137,7 @@ Fontes: [Sapphire](https://www.borisfx.com/products/sapphire/), [Universe](https
 **Decisões técnicas**
 
 - **Tudo é fórmula própria** (`src/engine/fx.ts` e `src/engine/trans.ts`). Nenhuma imagem, vídeo, código ou predefinição de terceiros.
-- **Um programa de placa de vídeo por recurso, compilado só quando entra no projeto.** A biblioteca pode crescer sem pesar em quem não usa. Os 17 efeitos e as 26 transições antigos não foram tocados.
+- **Um programa de placa de vídeo por recurso, compilado só quando entra no projeto.** A biblioteca pode crescer sem pesar em quem não usa. Os 17 efeitos e as 26 transições antigos têm a mesma aparência, mas também foram separados: o programa único das transições não cabia no compilador do Android de teste ("memory exhausted").
 - **Os cartões usam o mesmo motor da exportação** (`src/engine/sampler.ts`), com tempo máximo por quadro para não travar celulares.
 - **Rastro, Rastro de luz, Fantasma colorido e Quadros travados** guardam o quadro anterior. Só aparecem tocando e no arquivo final.
 - **Luz piscando:** nada passa de 3 piscadas por segundo na velocidade normal, e o painel avisa. Aumentar a velocidade passa desse limite.

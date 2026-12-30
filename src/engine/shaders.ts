@@ -147,3 +147,16 @@ void main(){ vec3 b=texture(t,uv).rgb, c=b; vec2 q=uv-.5; float ph=floor(T*12.);
  if(uReg){ vec2 d=(uv-uBox.xy)*vec2(ar,1.); float s=sin(-uRot),cs=cos(-uRot); d=mat2(cs,s,-s,cs)*d; vec2 h=uBox.zw*vec2(ar,1.)*.5; float f=max(uFeather*min(h.x,h.y)*2.,.0015);
    if(uRound) m=1.-smoothstep(1.-f/min(h.x,h.y),1.,length(d/h)); else { vec2 e=h-abs(d); m=clamp(min(e.x,e.y)/f,0.,1.); } }
  o=vec4(mix(b,clamp(c,0.,1.),m*uOp),1.); }`
+
+/**
+ * Separa um programa em que cada `ty` é um ramo e devolve só o ramo pedido. O programa inteiro não cabe no compilador
+ * de alguns Androids ("memory exhausted"); em pedaços cabe em todos, e a imagem é a mesma.
+ */
+export function branch(src: string, type: number): string {
+  const at = src.search(/ (?:else )?if\(ty==/), pre = src.slice(0, at), parts = src.slice(at).split(/\s(?:else )?if\((?=ty==)/).slice(1)
+  const last = parts.length - 1; let tail = '', rest = ''
+  // depois do último ramo vem o caso geral (transições) ou o recorte da região (efeitos)
+  const own = parts.map((p, i) => { const c = p.indexOf(')'), ids = [...p.slice(0, c).matchAll(/ty==(\d+)/g)].map(m => +m[1]); let body = p.slice(c + 1); if (i === last) { const e = body.search(/\n (?:else |float m=1\.)/); tail = body.slice(e); body = body.slice(0, e) } return { ids, body } })
+  if (tail.startsWith('\n else ')) { const e = tail.lastIndexOf('}'); rest = tail.slice(7, e); tail = tail.slice(e) }
+  return pre.replace('uniform int ty;', `const int ty=${type};`) + ' ' + (own.find(o => o.ids.includes(type))?.body ?? rest) + tail
+}
