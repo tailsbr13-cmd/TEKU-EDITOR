@@ -196,3 +196,43 @@ describe('programas antigos separados', () => {
     expect(all.size).toBe(n === 26 ? 25 : 17)
   })
 })
+describe('o que está por cima acompanha o vídeo', () => {
+  // três clipes de 10 s; cada legenda fica presa a um segundo do arquivo original
+  const mk = () => { const p = newProject('x'); for (const k of ['a', 'b', 'c']) { p.assets.push(asset(k, 20)); T.insertMain(p, [newClip('video', { id: k, assetId: k, dur: 10 })], 1e9) } for (const [id, t] of [['A0', 0], ['A5', 5], ['A8', 8], ['B2', 12], ['B5', 15], ['C5', 25]] as const) T.addLayer(p, newClip('text', { id, caption: true, text: id, dur: 1, style: style0() }), t); return p }
+  const said = (p: Project, id: string) => { const l = id[0].toLowerCase(), s = +id[1], c = p.clips.find(c => c.type === 'video' && c.assetId === l && s >= c.in - 1e-6 && s < c.in + c.dur * c.speed - 1e-6); return c ? c.start + T.outAt(c, s) : null }
+  const check = (p: Project) => { for (const id of ['A0', 'A5', 'A8', 'B2', 'B5', 'C5']) { const c = T.getClip(p, id), w = said(p, id); if (w === null) expect(c, id).toBeUndefined(); else expect(c?.start, id).toBeCloseTo(w, 4) } expect(p.tracks.length).toBe(2) }
+  const ops: [string, (p: Project) => void][] = [
+    ['aparar o começo', p => T.trimClip(p, 'a', 'l', 3)], ['aparar o começo do segundo', p => T.trimClip(p, 'b', 'l', 11)], ['aparar o fim', p => T.trimClip(p, 'a', 'r', 6)],
+    ['acelerar', p => T.setSpeed(p, 'a', 2)], ['câmera lenta', p => T.setSpeed(p, 'b', .5)], ['curva de velocidade', p => T.setRamp(p, 'a', [[0, 1], [.5, 4], [1, 1]])], ['voltar da curva', p => { T.setRamp(p, 'a', [[0, 1], [.5, 4], [1, 1]]); T.setRamp(p, 'a', null) }],
+    ['congelar', p => { T.insertFreeze(p, 'a', 6.5, 'img', 2) }], ['excluir', p => T.deleteClips(p, ['b'])], ['excluir o primeiro', p => T.deleteClips(p, ['a'])], ['excluir dois', p => T.deleteClips(p, ['a', 'b'])],
+    ['inserir antes de tudo', p => T.insertMain(p, [newClip('image', { dur: 5 })], 0)], ['mover para o início', p => T.moveClip(p, 'c', 0, p.tracks[0].id)], ['dividir e excluir', p => { const r = T.splitClip(p, 'a', 6.5)!; T.deleteClips(p, [r]) }], ['tudo junto', p => { T.setSpeed(p, 'a', 1.5); T.trimClip(p, 'b', 'l', T.getClip(p, 'b')!.start + 1); T.moveClip(p, 'c', 0, p.tracks[0].id); T.setSpeed(p, 'b', 3) }],
+  ]
+  for (const [n, f] of ops) it(n, () => { const p = mk(); f(p); check(p) })
+  it('a legenda sobre um corte guarda só a parte que ficou, com as palavras no tempo', () => {
+    const p = mk(), c = newClip('text', { id: 'X', caption: true, text: 'um dois', dur: 2, style: style0(), words: [{ w: 'um', t0: 0, t1: 1 }, { w: 'dois', t0: 1, t1: 2 }] }); T.addLayer(p, c, 9); T.deleteClips(p, ['a']); expect([c.start, c.dur, c.words![1].t0]).toEqual([0, 1, 0])
+    const q = mk(), d = newClip('text', { caption: true, text: 'um dois', dur: 2, style: style0(), words: [{ w: 'um', t0: 0, t1: 1 }, { w: 'dois', t0: 1, t1: 2 }] }); T.addLayer(q, d, 3); T.setSpeed(q, 'a', 2); expect([d.start, d.dur, d.words![1].t0]).toEqual([1.5, 1, .5])
+  })
+  it('trilha sonora e o que cobre o vídeo todo continuam no zero', () => {
+    const p = mk(), m = newClip('audio', { assetId: 'm', dur: 40 }), f = newClip('image', { assetId: 'f', dur: 30 }), t = newClip('text', { dur: 3, text: 'Título', style: style0() }); T.addLayer(p, m, 0); T.addLayer(p, f, 0); T.addLayer(p, t, 0); T.insertMain(p, [newClip('image', { dur: 5 })], 0); expect([m.start, f.start, t.start]).toEqual([0, 0, 5])
+  })
+  it('camadas comuns não somem com o clipe, nem as legendas de trilha bloqueada', () => { const p = mk(), t = newClip('text', { dur: 1, text: 'x', style: style0() }); T.addLayer(p, t, 17); p.tracks.find(x => x.id === T.getClip(p, 'B2')!.trackId)!.locked = true; T.deleteClips(p, ['b']); expect(p.clips).toContain(t); expect(T.getClip(p, 'B2')).toBeDefined() })
+  it('imagem aparada no começo', () => { const p = newProject('x'), g = newClip('image', { id: 'i', dur: 6 }), t = newClip('text', { dur: 1, text: 'x', style: style0() }); T.insertMain(p, [g], 0); T.addLayer(p, t, 4); T.trimClip(p, 'i', 'l', 2); expect(t.start).toBe(2); T.trimClip(p, 'i', 'r', 3); expect(t.start).toBe(2) })
+  it('com o acompanhamento desligado nada se move', () => { const p = mk(); p.anchor = false; T.deleteClips(p, ['a']); expect(T.getClip(p, 'B2')!.start).toBe(12) })
+  it('marcadores', () => {
+    const M = (p: Project, ...l: [number, string][]) => { p.markers = l.map(([t, label], i) => ({ id: `m${i}`, t, label, color: '#fff' })) }, ts = (p: Project) => p.markers!.map(m => +m.t.toFixed(3))
+    let p = mk(); M(p, [5, ''], [6, 'Capítulo'], [12, ''], [40, '']); T.deleteClips(p, ['a']); expect(ts(p)).toEqual([0, 2, 40]); expect(p.markers![0].label).toBe('Capítulo')
+    p = mk(); M(p, [5, ''], [12, '']); T.setSpeed(p, 'a', 2); expect(ts(p)).toEqual([2.5, 7]); p = mk(); M(p, [1, ''], [2, ''], [5, '']); T.trimClip(p, 'a', 'l', 3); expect(ts(p)).toEqual([0, 2])
+  })
+  it('é rápido com 300 clipes e 3000 legendas', () => {
+    const p = newProject('x'); p.assets.push(asset('a', 1e5)); for (let i = 0; i < 300; i++) p.clips.push(newClip('video', { id: 'v' + i, assetId: 'a', trackId: p.tracks[0].id, start: i * 10, dur: 10 })); p.tracks.push({ id: 'tx', kind: 'text', name: 'L', muted: false, hidden: false, locked: false }); for (let i = 0; i < 3000; i++) p.clips.push(newClip('text', { caption: true, trackId: 'tx', start: i, dur: .9, style: style0(), text: 'x' }))
+    const t = performance.now(); T.trimClip(p, 'v0', 'r', 8); expect(performance.now() - t).toBeLessThan(120); expect([p.tracks.length, p.clips.length]).toEqual([2, 3298])
+  })
+})
+describe('proteções da edição', () => {
+  it('juntar recusa quando o segundo tem ajustes próprios', () => {
+    const p = proj(6), a = p.clips[0], b = T.getClip(p, T.splitClip(p, a.id, 3)!)!; expect(T.joinLoss(a, b)).toEqual([]); b.filter.id = 'noir'; b.volume = .5; expect(T.joinLoss(a, b)).toEqual(['volume', 'filtro']); expect(T.joinNext(p, a.id)).toBe(false); expect(p.clips.length).toBe(2)
+    b.filter.id = a.filter.id; b.volume = 1; expect(T.joinNext(p, a.id)).toBe(true)
+  })
+  it('juntar mantém o que está por cima', () => { const p = proj(6), t = newClip('text', { caption: true, dur: 1, text: 'x', style: style0() }); T.addLayer(p, t, 4); T.splitClip(p, p.clips[0].id, 3); T.joinNext(p, T.mainClips(p)[0].id); expect([t.start, p.clips.length]).toEqual([4, 2]) })
+  it('keyframes sobrevivem ao ir para a trilha principal', () => { const p = proj(3), l = vid({ dur: 2 }); l.keys = [{ ...l.tf, t: 0, ease: 'linear' }, { ...l.tf, scale: 2, t: 2, ease: 'linear' }]; T.addLayer(p, l, 1); T.moveClip(p, l.id, 5, p.tracks[0].id); expect(T.isMain(p, l)).toBe(true); expect(T.transformAt(l, 1).scale).toBeCloseTo((l.tf.scale + 2) / 2) })
+})

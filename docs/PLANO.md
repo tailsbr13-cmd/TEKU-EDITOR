@@ -1,6 +1,6 @@
 # TEKU EDITOR: auditoria, mercado e plano
 
-Atualizado em 27/12/2026, versão 1.6.0. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
+Atualizado em 30/12/2026, versão 1.6.1. Situação: ✅ pronto e testado · 🟡 parcial ou sem confirmação · ⬜ planejado.
 
 ## 1. Auditoria da versão 1.0
 
@@ -143,3 +143,12 @@ Fontes: [Sapphire](https://www.borisfx.com/products/sapphire/), [Universe](https
 - **Luz piscando:** nada passa de 3 piscadas por segundo na velocidade normal, e o painel avisa. Aumentar a velocidade passa desse limite.
 - Para conferir o visual: `node scripts/mostruario.mjs fx` ou `tr`.
 - **Correção de cor na exportação:** quando a marcação de cor do arquivo falta ou está incompleta, prévia e exportação escolhiam padrões diferentes, e os tons mudavam. Corrigido em `videoTrack` (`src/media/assets.ts`) e testado.
+
+## Correções da auditoria: proteger a edição (1.6.1)
+
+- ✅ Legendas, camadas e marcadores seguem o ponto do vídeo a que pertencem ao aparar, mudar a velocidade, congelar, excluir, inserir e reordenar. Legendas de um trecho excluído saem com ele, com aviso.
+- ✅ Trilha bloqueada resiste a teclado, painel, importação e exclusão da trilha.
+- ✅ "Juntar" explica quais ajustes são diferentes em vez de descartá-los.
+- ✅ Keyframes são mantidos ao levar uma camada para a trilha principal.
+- ✅ "Localizar" funciona no Windows, no Android e no navegador, sem reabrir o editor e sem perder o Desfazer.
+- ✅ A limpeza automática não toca em mídia que está sendo importada.

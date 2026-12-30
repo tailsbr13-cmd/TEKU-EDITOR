@@ -1,7 +1,7 @@
 {
   "name": "teku-editor",
   "productName": "TEKU EDITOR",
-  "version": "1.6.0",
+  "version": "1.6.1",
   "description": "Editor de vídeo multitrilha para Windows e Android",
   "author": "TEKU EDITOR",
   "private": true,

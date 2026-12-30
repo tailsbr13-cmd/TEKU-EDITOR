@@ -73,7 +73,7 @@ function Pads() {
 function toolsFor(c: Clip): Tool[] {
   const p = st().project!, main = T.isMain(p, c), snd = T.hasAudio(p, c), i = (E: typeof Film) => <E />, nx = T.nextOnTrack(p, c), join = T.canJoin(p, c, nx)
   const del: Tool = { id: 'del', name: 'Excluir', icon: i(Trash2), run: A.remove }, dup: Tool = { id: 'dup', name: 'Duplicar', icon: i(Copy), run: A.duplicate }
-  const j: Tool[] = join ? [{ id: 'join', name: c.caption ? 'Unir à próxima' : 'Juntar', icon: i(Combine), run: () => commit(d => { T.joinNext(d, c.id) }) }] : []
+  const j: Tool[] = join ? [{ id: 'join', name: c.caption ? 'Unir à próxima' : 'Juntar', icon: i(Combine), run: () => A.join(c.id) }] : []
   const sp: Tool = { id: 'split', name: 'Dividir', icon: i(SplitSquareHorizontal), run: A.split }
   const audio: Tool[] = snd ? [{ id: 'volume', name: 'Volume', icon: i(Volume2) }, { id: 'noise', name: 'Tirar ruído', icon: i(AudioLines), on: c.denoise?.on, ai: true }, { id: 'voice', name: 'Melhorar voz', icon: i(MicVocal), on: c.voice?.on }, { id: 'silence', name: 'Cortar silêncios', icon: i(AudioWaveform), ai: true }, { id: 'beat', name: 'Ritmo', icon: i(Drum), on: !!T.getAsset(p, c.assetId)?.beats }, { id: 'eq', name: 'Equalizador', icon: i(SlidersVertical), on: c.eq.some(Boolean) }] : []
   const cap: Tool[] = snd ? [{ id: 'cap', name: 'Legendar', icon: i(Captions), ai: true, run: () => st().set({ sheet: 'captions' }) }] : []
@@ -117,7 +117,7 @@ function Editor({ c, tool }: { c: Clip; tool: string }) {
     case 'blend': return <Blending c={c} />
     case 'anim': return <Anims c={c} />
     case 'trans': return <TransPicker c={c} />
-    case 'dur': return <Slider label="Duração" value={c.dur} def={4} min={0.2} max={30} step={0.1} fmt={v => v.toFixed(1)} onChange={v => commit(p => T.trimClip(p, c.id, 'r', T.getClip(p, c.id)!.start + v), 'dur')} />
+    case 'dur': return <Slider label="Duração" value={c.dur} def={4} min={0.2} max={30} step={0.1} fmt={v => v.toFixed(1)} onChange={v => commit(p => T.trimClip(p, c.id, 'r', T.getClip(p, c.id)!.start + v), 'dur' + c.id, true)} />
     case 'effect': return <Effect c={c} />
     case 'text': return <TextEdit c={c} />
     case 'preset': return <><div className="presets">{PRESETS.map(q => <button key={q.id} onClick={() => edit(x => applyPreset(x, q.id))} style={{ fontFamily: `"${q.style.font}"`, fontWeight: q.style.weight ?? (q.style.bold ? 700 : 400), color: q.style.color, textTransform: q.style.upper ? 'uppercase' : 'none', background: q.style.bg?.on ? q.style.bg.color : undefined, WebkitTextStroke: q.style.stroke?.on ? `3px ${q.style.stroke.color}` : undefined, paintOrder: 'stroke', textShadow: q.style.shadow?.on ? `0 0 8px ${q.style.shadow.color ?? '#000'}` : undefined }}>{q.name}</button>)}</div>{c.caption && <button className="btn main" onClick={A.styleToAll}><WandSparkles />Aplicar a todas as legendas</button>}</>
@@ -166,7 +166,7 @@ function Keys({ c }: { c: Clip }) {
     <h3>Movimentos prontos</h3><div className="btns"><button className="btn" onClick={() => move({ scale: 1.25 })}>Aproximar</button><button className="btn" onClick={() => edit(x => { const v = { ...x.tf }; x.keys = [{ ...v, scale: v.scale * 1.25, t: 0, ease: 'inout' }, { ...v, t: x.dur, ease: 'inout' }] })}>Afastar</button><button className="btn" onClick={() => edit(x => { const v = { ...x.tf, scale: x.tf.scale * 1.2 }; x.keys = [{ ...v, x: v.x - 0.08, t: 0, ease: 'inout' }, { ...v, x: v.x + 0.08, t: x.dur, ease: 'inout' }] })}>Passear</button></div></>
 }
 function Speed({ c }: { c: Clip }) {
-  const set = (v: number) => commit(p => T.setSpeed(p, c.id, v), 'speed')
+  const set = (v: number) => commit(p => T.setSpeed(p, c.id, v), 'speed' + c.id, true)
   const [tab, setTab] = useState(c.ramp ? 'curva' : 'fixa')
   if (tab === 'curva') return <><Seg value={tab} options={[['fixa', 'Constante'], ['curva', 'Curva']]} onChange={setTab} /><RampEd c={c} />{T.hasAudio(st().project!, c) && <Toggle label="Manter o tom da voz" on={c.keepPitch} onChange={v => edit(x => { x.keepPitch = v })} />}</>
   return <><Seg value={tab} options={[['fixa', 'Constante'], ['curva', 'Curva']]} onChange={setTab} /><Slider label={c.ramp ? 'Velocidade média' : 'Velocidade'} value={Math.log2(c.speed)} min={-3.32} max={4} step={0.01} fmt={v => (2 ** v).toFixed(2)} parse={n => Math.log2(Math.max(0.1, n))} onChange={v => set(Math.abs(v) < 0.04 ? 1 : Math.round(2 ** v * 100) / 100)} />
@@ -220,7 +220,7 @@ function TextEdit({ c }: { c: Clip }) {
   const go = (d: number) => { const n = caps[i + d]; if (n) { A.select(n.id, 'text'); player.seek(n.start + 0.02) } }
   return <><textarea aria-label="Texto" value={c.text} rows={3} autoFocus={!('ontouchstart' in window)} onFocus={e => { if (c.text === 'Seu texto') e.target.select() }} onKeyDown={e => e.stopPropagation()} onChange={e => { const v = e.target.value; edit(x => setText(x, v), 'txt') }} />
     {c.caption && <><div className="btns"><button className="btn" onClick={() => go(-1)} disabled={i < 1}>Anterior</button><span className="hint">{i + 1} de {caps.length}</span><button className="btn" onClick={() => go(1)} disabled={i >= caps.length - 1}>Próxima</button></div>
-      <Slider label="Início (s)" value={c.start} min={Math.max(0, c.start - 2)} max={T.end(c) - 0.1} def={c.start} step={0.01} fmt={v => v.toFixed(2)} onChange={v => commit(q => T.trimClip(q, c.id, 'l', v), 'cs')} /><Slider label="Fim (s)" value={T.end(c)} min={c.start + 0.1} max={T.end(c) + 2} def={T.end(c)} step={0.01} fmt={v => v.toFixed(2)} onChange={v => commit(q => T.trimClip(q, c.id, 'r', v), 'ce')} /></>}</>
+      <Slider label="Início (s)" value={c.start} min={Math.max(0, c.start - 2)} max={T.end(c) - 0.1} def={c.start} step={0.01} fmt={v => v.toFixed(2)} onChange={v => commit(q => T.trimClip(q, c.id, 'l', v), 'cs' + c.id, true)} /><Slider label="Fim (s)" value={T.end(c)} min={c.start + 0.1} max={T.end(c) + 2} def={T.end(c)} step={0.01} fmt={v => v.toFixed(2)} onChange={v => commit(q => T.trimClip(q, c.id, 'r', v), 'ce' + c.id, true)} /></>}</>
 }
 /** Ao corrigir uma legenda, mantém o tempo de cada palavra sempre que possível. */
 export function setText(c: Clip, v: string) {

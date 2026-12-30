@@ -1,7 +1,7 @@
 import { ALL_FORMATS, AudioSampleSink, BlobSource, CanvasSink, Input, UrlSource } from 'mediabunny'
 import type { Asset, Project } from '../core/types'
 import { uid } from '../core/factory'
-import { deleteMedia, desktop, desktopUrl, onDesktop, listMedia, mediaUrl, openMedia, saveMedia } from './platform'
+import { deleteMedia, desktop, desktopUrl, onDesktop, listMedia, mediaUrl, openMedia, saveMedia, unsaved } from './platform'
 import { all, del, get, put, templates } from './db'
 
 export async function assetUrl(a: Asset) { return mediaUrl(a.storage, a.path!) }
@@ -187,10 +187,12 @@ async function buildDerived(a: Asset, partial: (v: Visuals) => void): Promise<De
 
 /** Apaga cópias internas que nenhum projeto (ou versão de recuperação) usa mais. */
 export async function collectGarbage() {
+  // a lista vem antes: o que for importado durante a limpeza nem entra nela
+  const files = await listMedia()
   const used = new Set<string>(), ids = new Set<string>()
   const add = (p: Project) => p.assets.forEach(a => { ids.add(a.id); if (a.storage === 'app') used.add(a.path!) })
   ;(await all<Project>('projects')).forEach(add)
   ;(await all<{ project: Project }[]>('history')).flat().forEach(v => add(v.project))
   ;(await templates()).forEach(t => add(t.project))
-  for (const f of await listMedia()) if (!used.has(f)) { await deleteMedia(f); await del('derived', f.split('.')[0]) }
+  for (const f of files) if (!used.has(f) && !unsaved.has(f)) { await deleteMedia(f); await del('derived', f.split('.')[0]) }
 }

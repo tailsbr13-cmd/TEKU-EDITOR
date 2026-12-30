@@ -6,7 +6,7 @@ import { newTrack } from '../core/factory'
 import { beatsOf } from '../core/rhythm'
 import { getVisuals, onVisuals } from '../media/assets'
 import { clock, commit, endGesture, player, st, useStore } from './store'
-import { denoise, select, toggleSelect } from './actions'
+import { captionNote, denoise, select, toggleSelect } from './actions'
 import { time } from './widgets'
 import { onTheme } from './prefs'
 
@@ -67,6 +67,8 @@ export function Timeline() {
     const grab = c ? (x0 - r.left - cx) / pps + t0 - c.start : 0, dur0 = c?.dur ?? 0
     const press = touch && c && !edge && !locked ? window.setTimeout(() => { if (mode === 'idle') { mode = 'move'; navigator.vibrate?.(15); if (!inGroup) select(c.id); step() } }, 280) : 0
     const candidates = (skip: string): number[] => [0, clock.t, ...(st().project!.markers ?? []).map(m => m.t), ...st().project!.clips.filter(o => o.id !== skip && T.isTimed(o)).flatMap(o => beatsOf(st().project!, o)), ...st().project!.clips.filter(o => o.id !== skip && !(inGroup && group.includes(o.id))).flatMap(o => [o.start, T.end(o)])]
+    // ao aparar, os ímãs são os do começo do gesto: as bordas que se movem junto não podem prender o dedo
+    const fixed = edge && c ? candidates(c.id) : [], was = p
     const near = (t: number, cs: number[]) => { let b: number | null = null; for (const x of cs) if (Math.abs(x - t) * pps < 9 && (b === null || Math.abs(x - t) < Math.abs(b - t))) b = x; return b }
     const step = () => {
       if (mode !== 'move' || !c) return
@@ -104,9 +106,9 @@ export function Timeline() {
       else if (mode === 'trim' && c) {
         commit(d => {
           const x = T.getClip(d, c.id)!
-          if (edge === 'r') { let t = x.start + dur0 + dx / pps; t = near(t, candidates(c.id)) ?? T.snapFrame(t, d.fps); T.trimClip(d, c.id, 'r', t) }
-          else { let want = dx / pps; if (!T.isMain(d, x)) { const s = c.start + want; want = (near(s, candidates(c.id)) ?? T.snapFrame(s, d.fps)) - c.start } T.trimClip(d, c.id, 'l', x.start + want - (dur0 - x.dur)) }
-        }, 'trim' + c.id + e.timeStamp)
+          if (edge === 'r') { let t = x.start + dur0 + dx / pps; t = near(t, fixed) ?? T.snapFrame(t, d.fps); T.trimClip(d, c.id, 'r', t) }
+          else { let want = dx / pps; if (!T.isMain(d, x)) { const s = c.start + want; want = (near(s, fixed) ?? T.snapFrame(s, d.fps)) - c.start } T.trimClip(d, c.id, 'l', x.start + want - (dur0 - x.dur)) }
+        }, 'trim' + c.id + e.timeStamp, true)
       }
     }
     const up = (ev: PointerEvent) => {
@@ -120,7 +122,7 @@ export function Timeline() {
         T.moveClip(x, c.id, q.start, tr); T.pruneTracks(x)
       }) }
       setDrag(null)
-      if (mode === 'trim') endGesture()
+      if (mode === 'trim') { endGesture(); captionNote(was) }
       if (mode === 'idle' && ev.type === 'pointerup' && !pinch.current) {
         if (c && adding) toggleSelect(c.id)
         else if (c) select(c.id, st().sel === c.id ? st().tool : null)
@@ -178,7 +180,7 @@ function TrackMenu({ id, close }: { id: string; close: () => void }) {
     {sound.length > 0 && <button onClick={() => { close(); void denoise(sound.map(c => c.id), 0.85) }}><AudioLines />Remover ruído da trilha</button>}
     {i > 1 && <button onClick={() => commit(d => T.moveTrack(d, id, -1))}><ArrowUp />Subir (fica atrás)</button>}
     {i > 0 && i < p.tracks.length - 1 && <button onClick={() => commit(d => T.moveTrack(d, id, 1))}><ArrowDown />Descer (fica à frente)</button>}
-    {i > 0 && <button className="danger" onClick={() => { close(); commit(d => T.deleteClips(d, clips.map(c => c.id))) }}><Trash2 />Excluir trilha</button>}
+    {i > 0 && !t.locked && <button className="danger" onClick={() => { close(); commit(d => T.deleteClips(d, clips.map(c => c.id))) }}><Trash2 />Excluir trilha</button>}
   </div>
 }
 

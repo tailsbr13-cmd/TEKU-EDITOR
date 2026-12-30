@@ -1,6 +1,7 @@
 /** Persistência em IndexedDB: projetos, versões de recuperação e dados derivados (miniaturas, formas de onda). */
 import type { Project, ProjectMeta } from '../core/types'
 import { projectDur } from '../core/timeline'
+import { unsaved } from './platform'
 
 let dbp: Promise<IDBDatabase> | null = null
 const db = () => (dbp ??= new Promise((res, rej) => {
@@ -21,7 +22,10 @@ export async function saveProject(p: Project, thumb?: Blob) {
   const tx = (await db()).transaction(['projects', 'meta'], 'readwrite', { durability: 'strict' })
   tx.objectStore('projects').put(p, p.id); tx.objectStore('meta').put(meta, p.id)
   await new Promise<void>((res, rej) => { tx.oncomplete = () => res(); tx.onerror = tx.onabort = () => rej(tx.error) })
+  settle(p)
 }
+/** A partir daqui a limpeza encontra estes arquivos pelo projeto salvo. */
+const settle = (p: Project) => p.assets.forEach(a => { if (a.path) unsaved.delete(a.path) })
 export const loadProject = (id: string) => get<Project>('projects', id)
 export const listProjects = async () => (await all<ProjectMeta>('meta')).sort((a, b) => b.updated - a.updated)
 
@@ -36,6 +40,6 @@ export const versions = async (id: string) => (await get<Version[]>('history', i
 /* modelos do usuário: ficam juntos em uma única entrada */
 export interface SavedTemplate { id: string; name: string; at: number; thumb?: Blob; project: Project }
 export const templates = async () => (await get<SavedTemplate[]>('kv', 'modelos')) ?? []
-export async function saveTemplate(project: Project, thumb?: Blob) { await put('kv', 'modelos', [{ id: project.id, name: project.name, at: Date.now(), thumb, project }, ...await templates()]) }
+export async function saveTemplate(project: Project, thumb?: Blob) { await put('kv', 'modelos', [{ id: project.id, name: project.name, at: Date.now(), thumb, project }, ...await templates()]); settle(project) }
 export async function removeTemplate(id: string) { await put('kv', 'modelos', (await templates()).filter(t => t.id !== id)) }
 export async function removeProject(id: string) { for (const s of ['projects', 'meta', 'history']) await del(s, id) }

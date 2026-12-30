@@ -27,8 +27,13 @@ export const outAt = (c: Clip, s: number) => c.ramp ? span(c.ramp, c.in, s) : (s
 /** Refaz a velocidade média depois de mudar início ou duração de um clipe com velocidade variável. */
 export function retune(c: Clip) { if (c.ramp && c.dur > 0) c.speed = (advance(c.ramp, c.in, c.dur) - c.in) / c.dur }
 
+/** Como cada clipe da trilha principal estava antes de uma edição: serve para o resto acompanhar o vídeo. */
+export interface Pos { start: number; dur: number; in: number; speed: number; ramp?: Ramp; assetId?: string; timed: boolean; /** segundos retirados do começo de um clipe sem tempo próprio (imagem) */ lead?: number }
+export type Positions = Map<string, Pos>
+export const mainPositions = (p: Project): Positions => new Map(mainClips(p).map(c => [c.id, { start: c.start, dur: c.dur, in: c.in, speed: c.speed, ramp: c.ramp?.map(([a, b]) => [a, b] as [number, number]), assetId: c.assetId, timed: isTimed(c) }]))
+
 /** A trilha principal é magnética: os clipes ficam em sequência e as transições os sobrepõem. */
-export function relayout(p: Project, before?: Map<string, { start: number; dur: number }>, touched: string[] = []) {
+export function relayout(p: Project, before?: Positions, touched: string[] = []) {
   const main = mainClips(p)
   let t = 0
   main.forEach((c, i) => {
@@ -41,23 +46,85 @@ export function relayout(p: Project, before?: Map<string, { start: number; dur: 
     c.start = Math.max(0, t - (c.trans?.dur ?? 0))
     t = c.start + c.dur
   })
-  if (before && p.anchor) {
-    const moved: Clip[] = []
-    for (const c of p.clips) {
-      if (isMain(p, c) || touched.includes(c.id) || c.start < 0.05) continue
-      let anchor: Clip | undefined
-      for (const m of main) {
-        const b = before.get(m.id)
-        if (b && c.start >= b.start - EPS && c.start < b.start + b.dur - EPS) anchor = m
+  if (before?.size && p.anchor) follow(p, before, touched)
+}
+
+/** Um trecho da linha do tempo antiga (`a` até `b`) e onde o conteúdo dele foi parar. */
+interface Seg { a: number; b: number; cur?: Clip; /** parte que ainda existe, em tempo antigo */ lo: number; hi: number; to: (t: number) => number }
+function segments(p: Project, before: Positions): Seg[] {
+  const old = [...before], byId = new Map(p.clips.map(c => [c.id, c])), out: Seg[] = []
+  let join = 0, run = -1
+  old.forEach(([id, m], i) => {
+    const a = m.start, b = i + 1 < old.length ? Math.max(a, old[i + 1][1].start) : a + m.dur, cur = byId.get(id)
+    if (!cur) { if (run < 0) run = a; const j = join, r = run; out.push({ a, b, lo: b, hi: b, to: t => j + t - r }); return }
+    run = -1; if (isMain(p, cur)) join = end(cur)
+    if (m.timed && cur.assetId === m.assetId) {
+      const o = m as unknown as Clip
+      out.push({ a, b, cur, lo: a + outAt(o, cur.in), hi: a + outAt(o, sourceTime(cur, end(cur))), to: t => cur.start + outAt(cur, sourceTime(o, t)) })
+    } else { const l = a + (m.lead ?? 0); out.push({ a, b, cur, lo: l, hi: l + cur.dur, to: t => cur.start + t - l }) }
+  })
+  return out
+}
+/**
+ * Leva legendas, camadas e marcadores junto com o ponto do vídeo em que estavam: vale para aparar, mudar a velocidade,
+ * congelar, excluir, inserir e reordenar. Legendas de um trecho que saiu do vídeo saem com ele.
+ */
+function follow(p: Project, before: Positions, touched: string[]) {
+  const segs = segments(p, before), total = segs.at(-1)!.b, moved = new Set<Clip>(), gone = new Set<string>(), skip = new Set(touched)
+  const locked = new Set(p.tracks.filter(t => t.locked).map(t => t.id))
+  const find = (t: number) => { let l = 0, h = segs.length - 1; while (l < h) { const m = (l + h + 1) >> 1; if (segs[m].a <= t + EPS) l = m; else h = m - 1 } return l }
+  const place = (t: number) => { const g = segs[find(t)]; return Math.max(g.cur ? g.cur.start : 0, g.to(t)) }
+  const set = (c: Clip, start: number) => { if (Math.abs(start - c.start) > EPS) { c.start = start; moved.add(c) } }
+  for (const c of p.clips) {
+    if (isMain(p, c) || skip.has(c.id) || c.start >= total - EPS) continue
+    if (c.caption && !locked.has(c.trackId)) {
+      const s = c.start, e = end(c), parts: { x: number; y: number; from: number; len: number }[] = []; let kept = 0, last = true
+      for (let i = find(s); i < segs.length && segs[i].a < e - EPS; i++) {
+        const g = segs[i], x = Math.max(s, g.a, g.lo), y = Math.min(e, g.b, g.hi); last = false
+        if (!g.cur || y - x <= EPS) continue
+        parts.push({ x, y, from: g.to(x), len: g.to(y) - g.to(x) }); kept += y - x; last = g.hi >= Math.min(e, g.b) - EPS
       }
-      if (!anchor) continue
-      const d = anchor.start - before.get(anchor.id)!.start
-      if (Math.abs(d) > EPS) { c.start = Math.max(0, c.start + d); moved.push(c) }
+      if (e > total && last && parts.length) { parts.push({ x: total, y: e, from: 0, len: e - total }); kept += e - total }
+      if (kept < c.dur * 0.35) { gone.add(c.id); continue } // a sobra seria curta demais para ler
+      const len = parts.reduce((n, q) => n + q.len, 0)
+      if (Math.abs(len - c.dur) > EPS) {
+        const at = (t: number) => parts.reduce((n, q) => n + q.len * Math.min(1, Math.max(0, (s + t - q.x) / (q.y - q.x))), 0)
+        if (c.words) c.words = c.words.map(w => ({ ...w, t0: at(w.t0), t1: at(w.t1) }))
+        c.keys = c.keys.map(k => ({ ...k, t: at(k.t) })); c.dur = len; moved.add(c)
+      }
+      set(c, Math.max(0, parts[0].from)); continue
     }
-    for (const c of moved) if (overlaps(p, c, c.trackId, c.start)) placeOnFreeTrack(p, c)
+    if (c.start < 0.05) {
+      // o que nasce no zero e serve ao vídeo todo (trilha sonora, moldura, efeito geral) continua no zero
+      const g = segs[0]
+      if (c.type === 'audio' ? c.assetId !== [...before.values()][0].assetId : c.dur >= total * 0.9) continue
+      if (!g.cur) continue
+    }
+    set(c, place(c.start))
+  }
+  if (gone.size) { p.clips = p.clips.filter(c => !gone.has(c.id)); pruneTracks(p) }
+  untangle(p, moved)
+  if (p.markers?.length) {
+    const ms = p.markers.flatMap(m => {
+      if (m.t >= total - EPS) return [m]
+      const g = segs[find(m.t)]; if (!g.cur) return m.label ? [{ ...m, t: Math.max(0, g.to(g.a)) }] : []
+      return [{ ...m, t: Math.min(end(g.cur), Math.max(g.cur.start, g.to(m.t))) }]
+    }).sort((a, b) => a.t - b.t), out: typeof ms = []
+    for (const m of ms) { const l = out.at(-1); if (l && m.t - l.t < 1e-3 && !(l.label && m.label)) { if (m.label) out[out.length - 1] = m } else out.push(m) }
+    if (out.length !== p.markers.length || out.some((m, i) => m.id !== p.markers![i].id || Math.abs(m.t - p.markers![i].t) > EPS)) p.markers = out
   }
 }
-export const mainPositions = (p: Project) => new Map(mainClips(p).map(c => [c.id, { start: c.start, dur: c.dur }]))
+/** Muda de trilha só o que passou a bater em outro clipe. Percorre cada trilha uma vez, mesmo com milhares de legendas. */
+function untangle(p: Project, moved: Set<Clip>) {
+  if (!moved.size) return
+  for (const id of new Set([...moved].map(c => c.trackId))) {
+    let far: Clip | undefined
+    for (const c of trackClips(p, id)) {
+      if (far && c.start < end(far) - EPS) { const x = moved.has(c) ? c : far; if (moved.has(x)) { placeOnFreeTrack(p, x); if (x === far) far = c; continue } }
+      if (!far || end(c) > end(far)) far = c
+    }
+  }
+}
 
 export function overlaps(p: Project, c: Clip, trackId: string, start: number, dur = c.dur) {
   return p.clips.some(o => o.id !== c.id && o.trackId === trackId && start < end(o) - EPS && start + dur > o.start + EPS)
@@ -154,12 +221,25 @@ export function canJoin(p: Project, a?: Clip, b?: Clip) {
   if (a.assetId !== b.assetId || !!a.ramp !== !!b.ramp || (a.ramp ? JSON.stringify(a.ramp) !== JSON.stringify(b.ramp) : a.speed !== b.speed)) return false
   return a.type === 'image' || Math.abs(a.in + a.dur * a.speed - b.in) < 0.05
 }
+/** Ajustes do segundo clipe que se perderiam ao juntar. Vazio quando os dois são iguais, como logo depois de dividir. */
+export function joinLoss(a: Clip, b: Clip): string[] {
+  if (a.caption) return []
+  const j = (x: unknown) => JSON.stringify(x, (_, v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.entries(v).sort(([m], [n]) => (m < n ? -1 : 1))) : typeof v === 'number' ? +v.toFixed(4) : v)), L: [string, (c: Clip) => unknown][] = [
+    ['volume', c => [c.volume, c.muted]], ['som', c => [c.eq, c.denoise?.on && c.denoise, c.voice?.on && c.voice, c.pitch, c.keepPitch]], ['posição e tamanho', c => [c.keys.length ? 0 : c.tf, c.crop, c.fit, c.flipH, c.flipV]],
+    ['opacidade e mesclagem', c => c.blend], ['cor', c => [c.adj, c.curves, c.lut]], ['filtro', c => c.filter], ['chroma key', c => c.chroma.on && c.chroma], ['fundo removido', c => c.matte?.on && c.matte], ['máscara', c => c.mask?.type !== 'none' && c.mask],
+    ['animação', c => c.animLoop.id !== 'none' && c.animLoop], ['efeito', c => c.effect && { ...c.effect, beats: undefined }],
+  ]
+  const out = L.filter(([, f]) => j(f(a) || 0) !== j(f(b) || 0)).map(([n]) => n)
+  if (!out.includes('posição e tamanho') && !!a.keys.length !== !!b.keys.length) out.push('posição e tamanho')
+  if ((a.animOut.id !== 'none' || b.animIn.id !== 'none') && !out.includes('animação')) out.push('animação')
+  if (a.fadeOut > 0 || b.fadeIn > 0) out.push('fade')
+  return out
+}
 export const nextOnTrack = (p: Project, c: Clip) => trackClips(p, c.trackId).find(o => o.start > c.start + EPS)
 /** Junta o clipe com o seguinte (o inverso de dividir). */
 export function joinNext(p: Project, id: string) {
   const a = getClip(p, id); const b = a && nextOnTrack(p, a)
-  if (!a || !b || !canJoin(p, a, b)) return false
-  const before = mainPositions(p)
+  if (!a || !b || !canJoin(p, a, b) || joinLoss(a, b).length) return false
   const off = b.start - a.start
   if (a.caption) {
     if (a.words && b.words) a.words = [...a.words, ...b.words.map(w => ({ ...w, t0: w.t0 + off, t1: w.t1 + off }))]
@@ -170,7 +250,7 @@ export function joinNext(p: Project, id: string) {
   a.volKeys = dedupe([...a.volKeys, ...b.volKeys.map(k => ({ ...k, t: k.t + off }))])
   a.dur = end(b) - a.start; retune(a); a.fadeOut = b.fadeOut; a.animOut = b.animOut
   p.clips = p.clips.filter(c => c.id !== b.id)
-  if (isMain(p, a)) relayout(p, before)
+  if (isMain(p, a)) relayout(p) // nada muda de lugar: o que está por cima fica como está
   return true
 }
 
@@ -189,7 +269,7 @@ export function trimClip(p: Project, id: string, edge: 'l' | 'r', t: number) {
     }
     if (isTimed(c)) c.in = Math.max(0, sourceTime(c, c.start + d))
     c.dur -= d; retune(c)
-    if (!isMain(p, c)) c.start += d
+    if (!isMain(p, c)) c.start += d; else if (!isTimed(c)) before.get(id)!.lead = d
     shiftKeys(c, d)
   } else {
     let dur = Math.max(MIN_DUR, t - c.start)
@@ -216,7 +296,7 @@ export function moveClip(p: Project, id: string, start: number, trackId: string)
     let idx = rest.length, acc = 0
     const mid = start + c.dur / 2
     for (let i = 0; i < rest.length; i++) { if (mid < acc + rest[i].dur / 2) { idx = i; break } acc += rest[i].dur - (rest[i].trans?.dur ?? 0) }
-    if (!wasMain) { c.tf = { ...c.tf, x: 0, y: 0, scale: 1 }; c.keys = [] }
+    if (!wasMain && !c.keys.length) c.tf = { ...c.tf, x: 0, y: 0, scale: 1 } // com keyframes, a animação fica como estava
     p.clips = p.clips.filter(o => o.id !== id)
     c.trackId = target.id
     spliceMain(p, idx, [c])
@@ -271,9 +351,10 @@ export function setSpeed(p: Project, id: string, speed: number) {
 /** Aplica uma curva de velocidade ao trecho usado; `shape` em frações do trecho. Sem `shape`, volta à velocidade constante. */
 export function setRamp(p: Project, id: string, shape: Ramp | null) {
   const c = getClip(p, id); if (!c || !isTimed(c)) return
-  if (!shape) { if (c.ramp) { const len = c.dur * c.speed; delete c.ramp; c.speed = 1; resize(p, c, len) } return }
+  const before = mainPositions(p)
+  if (!shape) { if (c.ramp) { const len = c.dur * c.speed; delete c.ramp; c.speed = 1; resize(p, c, len, before) } return }
   const len = c.dur * c.speed
-  c.ramp = shape.map(([x, v]) => [c.in + x * len, Math.min(VMAX, Math.max(VMIN, v))]); resize(p, c, span(c.ramp, c.in, c.in + len)); c.speed = len / c.dur
+  c.ramp = shape.map(([x, v]) => [c.in + x * len, Math.min(VMAX, Math.max(VMIN, v))]); const dur = span(c.ramp, c.in, c.in + len); c.speed = len / dur; resize(p, c, dur, before)
 }
 /** A curva atual de volta em frações do trecho usado. */
 export function rampShape(c: Clip): Ramp | null {
@@ -281,8 +362,8 @@ export function rampShape(c: Clip): Ramp | null {
   const len = c.dur * c.speed, r = c.ramp, x = (s: number) => (s - c.in) / len
   return [[0, speedAtSrc(r, c.in)], ...r.filter(([s]) => x(s) > 1e-4 && x(s) < 1 - 1e-4).map(([s, v]) => [x(s), v] as [number, number]), [1, speedAtSrc(r, c.in + len)]]
 }
-function resize(p: Project, c: Clip, dur: number) {
-  const before = mainPositions(p), k = dur / c.dur
+function resize(p: Project, c: Clip, dur: number, before: Positions) {
+  const k = dur / c.dur
   c.dur = dur; c.keys.forEach(x => (x.t *= k)); c.volKeys.forEach(x => (x.t *= k)); clampFades(c)
   if (isMain(p, c)) relayout(p, before); else if (overlaps(p, c, c.trackId, c.start)) placeOnFreeTrack(p, c)
 }
@@ -298,13 +379,12 @@ export function extractAudio(p: Project, id: string): string | null {
 /** Insere uma imagem estática no meio do clipe. */
 export function insertFreeze(p: Project, id: string, t: number, imageAssetId: string, dur: number): string | null {
   const c = getClip(p, id); if (!c) return null
-  const before = mainPositions(p)
   const img = newClip('image', { ...clone(c), id: uid(), type: 'image', ramp: undefined, matte: undefined, name: 'Quadro congelado', assetId: imageAssetId, dur, in: 0, speed: 1, keys: [], volKeys: [], fadeIn: 0, fadeOut: 0 })
   img.tf = transformAt(c, Math.min(c.dur, Math.max(0, t - c.start)))
   img.animIn.id = img.animOut.id = 'none'
   delete img.trans; delete img.reversed; delete img.denoise
   const right = splitClip(p, id, t)
-  const at = p.clips.findIndex(x => x.id === (right ?? id))
+  const before = mainPositions(p), at = p.clips.findIndex(x => x.id === (right ?? id))
   const atEnd = !right && t > c.start + c.dur / 2
   if (isMain(p, c)) { p.clips.splice(atEnd ? at + 1 : at, 0, img); relayout(p, before, [img.id]) }
   else {

@@ -34,7 +34,7 @@ const LO = Math.log2(0.1), HI = Math.log2(10), yOf = (v: number) => 1 - (Math.lo
 export function RampEd({ c }: { c: Clip }) {
   const p = useStore(s => s.project)!, box = useRef<SVGSVGElement>(null), shape = T.rampShape(c), [cur, setCur] = useState<number | null>(null), [force, setForce] = useState(0.6), src = beatClip(p), W = 300, H = 150
   const [now, setNow] = useState(0); useEffect(() => { const f = () => { const l = c.dur * c.speed; setNow((T.sourceTime(c, Math.min(T.end(c), Math.max(c.start, clock.t))) - c.in) / l) }; f(); clock.subs.add(f); return () => { clock.subs.delete(f) } }, [c])
-  const put = (r: Ramp, key = 'ramp') => commit(d => T.setRamp(d, c.id, r), key && key + c.id)
+  const put = (r: Ramp, key = 'ramp') => commit(d => T.setRamp(d, c.id, r), key && key + c.id, true)
   const same = (s: Ramp) => !!shape && shape.length === s.length && shape.every(([x, v], i) => Math.abs(x - s[i][0]) < 0.01 && Math.abs(v - s[i][1]) < 0.02)
   const at = (e: React.PointerEvent) => { const b = box.current!.getBoundingClientRect(); return [Math.min(1, Math.max(0, (e.clientX - b.left) / b.width)), Math.min(10, Math.max(0.1, vOf((e.clientY - b.top) / b.height)))] as [number, number] }
   const down = (e: React.PointerEvent) => {

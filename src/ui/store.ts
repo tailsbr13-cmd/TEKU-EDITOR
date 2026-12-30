@@ -45,15 +45,47 @@ export const dropToast = (id: number) => st().set({ toasts: st().toasts.filter(t
 
 /* ---------- edição, desfazer e salvamento ---------- */
 let lastKey = '', lastAt = 0
-/** Aplica uma alteração. Alterações seguidas com a mesma `key` viram um único passo de desfazer. */
-export function commit(fn: (p: Project) => void, key = '') {
-  const s = st(); if (!s.project) return
-  const next = produce(s.project, d => { fn(d as Project) })
-  if (next === s.project) return
-  const now = Date.now(), merge = key !== '' && key === lastKey && now - lastAt < 900
+const alerted = (text: string) => { if (!st().toasts.some(t => t.text === text)) toast(text, 'erro') }
+export const lockedMsg = 'A trilha está bloqueada. Desbloqueie para editar.'
+/** Este clipe está em uma trilha bloqueada? */
+export const isLocked = (p: Project, id?: string | null) => { const c = getClip(p, id); return !!c && !!p.tracks.find(t => t.id === c.trackId)?.locked }
+/**
+ * Protege trilhas bloqueadas de qualquer edição, venha ela do painel, do teclado ou da linha do tempo.
+ * Acompanhar o vídeo continua permitido: só a posição muda, por causa de uma edição na trilha principal.
+ */
+function breaksLock(a: Project, b: Project) {
+  const s = st(), sel = new Set(s.multi.length ? s.multi : s.sel ? [s.sel] : []), after = new Map(b.clips.map(c => [c.id, c])), main = a.tracks[0].id
+  const mainOf = (p: Project) => p.clips.filter(c => c.trackId === main), ma = mainOf(a), mb = mainOf(b), still = ma.length === mb.length && ma.every((c, i) => c === mb[i])
+  return a.tracks.some(t => {
+    if (!t.locked || b.tracks.find(x => x.id === t.id)?.locked === false) return false
+    const l = a.clips.filter(c => c.trackId === t.id), had = new Set(l.map(c => c.id))
+    if (b.clips.some(c => c.trackId === t.id && !had.has(c.id))) return true
+    if (t.id === main && l.some((c, i) => mb[i]?.id !== c.id)) return true
+    return l.some(c => {
+      const n = after.get(c.id); if (!n) return true
+      if (n === c || !(t.id === main || sel.has(c.id))) return false
+      return (Object.keys({ ...c, ...n }) as (keyof typeof c)[]).some(k => c[k] !== n[k] && !(k === 'start' && !still))
+    })
+  })
+}
+/**
+ * Aplica uma alteração. Alterações seguidas com a mesma `key` viram um único passo de desfazer. Com `whole`, o gesto é
+ * refeito sempre a partir do estado em que começou: ir e voltar com o dedo não deixa restos pelo caminho.
+ */
+export function commit(fn: (p: Project) => void, key = '', whole = false): boolean {
+  const s = st(); if (!s.project) return false
+  const now = Date.now(), merge = key !== '' && key === lastKey && now - lastAt < (whole ? 10000 : 900), base = merge && whole ? s.past.at(-1) ?? s.project : s.project
+  const next = produce(base, d => { fn(d as Project) })
+  if (next === s.project) return true
+  if (base.tracks.some(t => t.locked) && breaksLock(base, next)) { alerted(lockedMsg); return false }
   lastKey = key; lastAt = now
   s.set({ project: next, past: merge ? s.past : [...s.past, s.project].slice(-200), future: [] })
-  after(next)
+  after(next); return true
+}
+/** Troca o arquivo de uma mídia em todo o histórico, para o Desfazer não trazer de volta o endereço antigo. */
+export function rewrite(fn: (p: Project) => void) {
+  const s = st(); if (!s.project) return; const f = (p: Project) => produce(p, d => { fn(d as Project) })
+  lastKey = ''; s.set({ project: f(s.project), past: s.past.map(f), future: s.future.map(f) }); after(st().project!)
 }
 export const endGesture = () => { lastKey = '' }
 function after(p: Project) {
@@ -72,14 +104,16 @@ export function jump(n: number) { for (let i = 0; i < Math.abs(n); i++) if (n < 
 /** Descreve em português o que mudou entre dois estados do projeto. */
 export function describe(a: Project, b: Project): string {
   const kind = { video: 'vídeo', image: 'imagem', audio: 'áudio', text: 'texto', effect: 'efeito' }, name = (c: Project['clips'][number]) => (c.caption ? 'legenda' : kind[c.type])
-  const add = b.clips.filter(c => !a.clips.some(x => x.id === c.id)), del = a.clips.filter(c => !b.clips.some(x => x.id === c.id))
+  const add = b.clips.filter(c => !a.clips.some(x => x.id === c.id)); let del = a.clips.filter(c => !b.clips.some(x => x.id === c.id))
+  // legendas que saíram junto com um trecho do vídeo não são a ação principal
+  if (del.some(c => !c.caption)) del = del.filter(c => !c.caption); else if (del.length && b.clips.some(c => { const o = !c.caption && a.clips.find(x => x.id === c.id); return !!o && (o.dur !== c.dur || o.in !== c.in) })) del = []
   const cutUp = add.length && add.every(c => c.assetId && a.clips.some(x => x.assetId === c.assetId))
   if (cutUp && b.clips.length > a.clips.length && Math.abs(projectDur(a) - projectDur(b)) > 0.05 && projectDur(b) < projectDur(a)) return 'Cortar silêncios'
   if (cutUp && !del.length && add.length > 1 && Math.abs(projectDur(a) - projectDur(b)) < 0.01) return `Dividir em ${add.length + 1} partes`
   if (add.length && !del.length) return add.length > 1 ? `Adicionar ${add.length} clipes` : a.clips.some(c => c.assetId && c.assetId === add[0].assetId) ? `Dividir ou duplicar ${name(add[0])}` : `Adicionar ${name(add[0])}`
   if (del.length && !add.length) return del.length > 1 ? `Excluir ${del.length} clipes` : `Excluir ${name(del[0])}`
   if (add.length) return `Substituir ${add.length} clipes`
-  if (a.markers !== b.markers) return 'Alterar marcadores'
+  if (a.markers !== b.markers && a.clips === b.clips) return 'Alterar marcadores'
   if (a.w !== b.w || a.h !== b.h) return `Mudar formato para ${b.w}×${b.h}`
   if (a.assets.length === b.assets.length && a.assets.some((x, i) => x.beats !== b.assets[i].beats)) return 'Batidas da música'
   if (a.assets.length !== b.assets.length && b.clips.every(c => a.clips.includes(c))) return 'Alterar biblioteca'

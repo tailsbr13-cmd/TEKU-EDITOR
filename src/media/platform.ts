@@ -41,7 +41,10 @@ async function mediaDir() {
 }
 export interface MediaWriter { write(chunk: Uint8Array | Blob, pos?: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> }
 
+/** Arquivos gravados que ainda não constam em nenhum projeto salvo. A limpeza automática não toca neles. */
+export const unsaved = new Set<string>()
 export async function mediaWriter(name: string): Promise<MediaWriter> {
+  unsaved.add(name)
   if (desktop) {
     const id = await desktop.mediaOpen(name); let p = 0
     return {
@@ -70,6 +73,7 @@ export async function saveMedia(name: string, blob: Blob, onProgress?: (k: numbe
   } catch (e) { await w.abort(); throw e }
 }
 export async function deleteMedia(name: string) {
+  unsaved.delete(name)
   urls.delete(name)
   if (desktop) return desktop.mediaDelete(name)
   await (await mediaDir()).removeEntry(name).catch(() => {})
@@ -115,7 +119,7 @@ export async function openExport(name: string, ext: string, mime: string, onCopy
       const file = await openMedia(tmp)
       const r = await saveBlob(file, `${name}.${ext}`, mime, onCopy)
       // no navegador o download ainda está lendo o arquivo; ele é apagado na próxima abertura do app
-      if (isAndroid) await deleteMedia(tmp)
+      if (isAndroid) await deleteMedia(tmp); else unsaved.delete(tmp)
       return r
     },
     abort: () => w.abort(),

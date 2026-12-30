@@ -385,6 +385,36 @@ if (target === 'web') await test('janelas cabem em celulares e telas pequenas', 
   }
   await ev(() => __teku.st().set({ sheet: null })); await pg.setViewportSize({ width: 1366, height: 768 }); ok(!cut.length, cut.join(', '))
 })
+await test('legendas acompanham o vídeo ao aparar, acelerar, excluir e desfazer', async () => {
+  await fresh('Teste L1'); await files(pad('Mídia'), ['a.mp4', 'b.mp4']); const [x, y] = (await project()).clips
+  await ev(() => { const A = __teku.actions; for (const t of [1, 4.5, 7]) { A.select(null); __teku.player.seek(t); A.addCaption() } }); const caps = async () => (await project()).clips.filter(c => c.caption).map(c => +c.start.toFixed(2)).sort((a, b) => a - b); const c0 = await caps(); ok(c0.join() === '1,4.5,7', 'início ' + c0)
+  // ir e voltar com o dedo no mesmo gesto não pode perder nada
+  await seek(5); await sel(x.id); let h = await pg.locator('.tl-clip.on [data-edge=r]').boundingBox(); const drag = async dx => { h = await pg.locator('.tl-clip.on [data-edge=r]').boundingBox(); await pg.mouse.move(h.x + 6, h.y + 20); await pg.mouse.down(); for (const d of dx) await pg.mouse.move(h.x + 6 + d, h.y + 20, { steps: 5 }); await pg.mouse.up() }
+  await drag([-180, 0]); ok((await caps()).join() === c0.join(), 'ir e voltar ' + await caps())
+  await drag([-120]); const c1 = await caps(), d = (await project()).clips.find(c => c.id === x.id).dur; ok(d < 4.4, 'aparou ' + d); ok(c1.length === 2 && Math.abs(c1[1] - (7 - 6 + d)) < .05, 'aparar ' + c1); await pg.keyboard.press('Control+z'); ok((await caps()).join() === c0.join(), 'desfazer aparar')
+  await sel(x.id, 'speed'); await pg.locator('.chips button', { hasText: /^2x$/ }).click(); ok((await caps()).map(v => v.toFixed(1)).join() === '0.5,2.3,4.0' || (await caps()).join() === '0.5,2.25,4', 'velocidade ' + await caps()); await pg.keyboard.press('Control+z')
+  await sel(x.id); await pg.keyboard.press('Delete'); ok((await caps()).join() === '1', 'excluir ' + await caps()); ok(await pg.locator('.toast', { hasText: 'legendas desse trecho' }).count(), 'aviso'); await pg.keyboard.press('Control+z'); ok((await caps()).join() === c0.join(), 'desfazer excluir')
+})
+await test('trilha bloqueada resiste ao teclado, ao painel e à importação', async () => {
+  await fresh('Teste L2'); await files(pad('Mídia'), ['a.mp4', 'b.mp4']); const c = (await project()).clips[0]; await ev(() => __teku.commit(p => { p.tracks[0].locked = true })); const was = JSON.stringify((await project()).clips), same = async n => ok(JSON.stringify((await project()).clips) === was, n)
+  await sel(c.id); await seek(2); for (const k of ['Delete', 's', 'Control+d']) { await pg.keyboard.press(k); await same('tecla ' + k); await sel(c.id) }
+  await sel(c.id, 'speed'); await pg.locator('.chips button', { hasText: /^2x$/ }).click(); await same('velocidade'); ok(await pg.locator('.toast', { hasText: 'bloqueada' }).count(), 'aviso')
+  await sel(null); await files(pad('Mídia'), ['foto.png']); await same('importar'); await ev(() => __teku.commit(p => { p.tracks[0].locked = false })); await sel(c.id); await pg.keyboard.press('Delete'); ok((await project()).clips.length === 1, 'desbloqueada volta a editar')
+})
+await test('juntar explica quando os ajustes são diferentes', async () => {
+  await fresh('Teste L3'); await files(pad('Mídia'), ['a.mp4']); const c = (await project()).clips[0]; await sel(c.id); await seek(3); await pg.keyboard.press('s'); const r = (await project()).clips[1].id; await patch(r, "c.filter.id='noir'"); await sel(c.id); await tool('join')
+  ok((await project()).clips.length === 2, 'não juntou'); ok(await pg.locator('.toast', { hasText: 'filtro' }).count(), 'explica'); await patch(r, "c.filter.id='none'"); await sel(c.id); await tool('join'); ok((await project()).clips.length === 1, 'juntou')
+})
+await test('localizar arquivo ausente: volta na hora, fica salvo e mantém o Desfazer', async () => {
+  await fresh('Teste L4'); await files(pad('Mídia'), ['foto.png', 'a.mp4']); await patch((await project()).clips[1].id, 'c.volume=.5'); const v = (await project()).assets.find(a => a.kind === 'video')
+  // outro vídeo do mesmo tamanho no lugar: a cor na tela prova que é o novo arquivo que está tocando
+  ff('-f', 'lavfi', '-i', 'color=0x00c040:s=640x360:d=8:r=30', '-f', 'lavfi', '-i', 'sine=300:d=8', '-pix_fmt', 'yuv420p', '-shortest', join(M, 'achado.mp4'))
+  if (app) await app.evaluate(({ dialog }, f) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [f] }) }, join(M, 'achado.mp4'))
+  await ev(id => __teku.st().set({ missing: [id] }), v.id); const go = () => pg.getByRole('button', { name: 'Localizar' }).click(); if (app) await go(); else await files(go, ['achado.mp4'])
+  await pg.waitForFunction(id => !__teku.st().project.assets.some(a => a.id === id), v.id); await seek(5); await ev(() => __teku.player.settle(5000)); const px = await ev(() => { const c = document.querySelector('#preview'), g = new OffscreenCanvas(9, 9).getContext('2d'); g.drawImage(c, 0, 0, 9, 9); return [...g.getImageData(4, 4, 1, 1).data].slice(0, 3) }); ok(near(px, [0, 192, 64], 30), 'imagem ' + px)
+  ok(!(await pg.locator('.miss').count()), 'aviso saiu'); await pg.keyboard.press('Control+z'); const p = await project(); ok(p.clips[1].volume === 1 && p.assets.some(a => a.name === 'achado.mp4' || a.path?.includes('achado')), 'desfazer mantém o arquivo novo'); await ev(() => __teku.flush())
+  await pg.reload(); await pg.waitForFunction(() => window.__teku); await pg.getByRole('button', { name: 'Continuar' }).click(); await pg.waitForSelector('.tl'); await sleep(500); ok((await project()).assets.some(a => a.kind === 'video' && Math.abs(a.dur - 8) < .1), 'gravado'); ok(!(await pg.locator('.miss').count()), 'continua localizado')
+})
 await test('projeto da versão 1.0 abre e exporta', async () => {
   await ev(() => __teku.commit(p => { delete p.markers; delete p.luts; for (const c of p.clips) { delete c.mask; delete c.curves; delete c.lut; delete c.adj.exposure } })); await sleep(900); await pg.reload(); await pg.waitForFunction(() => window.__teku); await pg.getByRole('button', { name: 'Continuar' }).click(); await pg.waitForSelector('.tl'); ok(statSync(await save('v10')).size > 1000, 'exportar')
 })
