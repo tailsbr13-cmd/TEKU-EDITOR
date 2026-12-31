@@ -3,6 +3,7 @@ import type { Asset, Clip, Project } from '../core/types'
 import { end, getAsset, sourceTime, speedAt } from '../core/timeline'
 import { assetUrl, loadImage, openInput, videoTrack } from '../media/assets'
 import { mattes } from './matte'
+import { Stall, within } from './guard'
 import { baseSize, type Frame, type FrameProvider } from './compositor'
 
 let serial = 0
@@ -139,15 +140,16 @@ export class PreviewProvider implements FrameProvider {
 export class ExportProvider implements FrameProvider {
   private its = new Map<string, { it?: AsyncGenerator<WrappedCanvas | null, void, unknown>; input?: Input; el?: HTMLVideoElement }>()
   private cur = new Map<string, Frame>(); private images = new ImageCache(12)
-  constructor(private p: Project, private times: number[], private W: number, private H: number) {}
+  constructor(private p: Project, private times: number[], private W: number, private H: number, private simple = false) {}
+  /** Leitura pelo player do sistema: mais lenta, mas funciona quando o decodificador direto falha ou trava. */
+  private async byPlayer(a: Asset) {
+    const el = document.createElement('video'); el.muted = true; el.preload = 'auto'; el.src = await assetUrl(a)
+    await new Promise((r, j) => { el.onloadeddata = r; el.onerror = () => j(new Error(`Não foi possível ler "${a.name}".`)) })
+    return { el }
+  }
   private async open(c: Clip, a: Asset) {
     const input = await openInput(a), v = await videoTrack(input)
-    if (!v || !(await v.canDecode())) {
-      input.dispose()
-      const el = document.createElement('video'); el.muted = true; el.preload = 'auto'; el.src = await assetUrl(a)
-      await new Promise((r, j) => { el.onloadeddata = r; el.onerror = () => j(new Error(`Não foi possível ler "${a.name}".`)) })
-      return { el }
-    }
+    if (!v || this.simple || !(await v.canDecode())) { input.dispose(); return this.byPlayer(a) }
     const s = Math.max(c.tf.scale, ...c.keys.map(k => k.scale)) * 1.3, [bw] = baseSize(this.p, c, this.W, this.H)
     const need = Math.ceil(bw * s / (c.auto?.['crop.l'] || c.auto?.['crop.r'] ? 0.25 : 1 - c.crop.l - c.crop.r) / 2) * 2
     const first = await v.getFirstTimestamp()
@@ -166,8 +168,14 @@ export class ExportProvider implements FrameProvider {
       if (c.type === 'image') { await this.images.load(a); const b = this.images.get(a.id); if (!b) throw new Error(`Não foi possível ler "${a.name}".`); this.cur.set(c.id, imgFrame(b, a.id)); if (c.matte?.on) await mattes.get(getAsset(p, c.matte.assetId))?.prepare(0); return }
       let s = this.its.get(c.id)
       if (!s) this.its.set(c.id, (s = await this.open(c, a)))
+      let r: IteratorResult<WrappedCanvas | null, void> | undefined
       if (s.it) {
-        const r = await s.it.next()
+        try { r = await within(s.it.next(), 25, 'leitura') } catch (e) {
+          if (!(e instanceof Stall)) throw e
+          console.warn('decodificador parou; segue pelo player', a.name); void s.it.return?.().catch(() => {}); this.its.set(c.id, (s = await this.byPlayer(a)))
+        }
+      }
+      if (r) {
         if (!r.done && r.value) this.cur.set(c.id, { source: r.value.canvas, w: r.value.canvas.width, h: r.value.canvas.height, key: r.value.timestamp, t: r.value.timestamp })
       } else {
         const el = s.el!, want = Math.min(a.dur - 0.01, sourceTime(c, t)) + 0.0005

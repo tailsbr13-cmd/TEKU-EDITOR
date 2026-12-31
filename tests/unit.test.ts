@@ -278,3 +278,5 @@ describe('ajustes animados e copiar ajustes', () => {
   })
   it('SRT de um trecho começa do zero', () => { const c = newClip('text', { caption: true, start: 5, dur: 2, text: 'Oi' }); expect(toSrt([c], [6, 9])).toContain('00:00:00,000 --> 00:00:01,000'); expect(toSrt([c], [8, 9])).toBe('') })
 })
+
+describe('relógio', () => { it('não mostra centésimos impossíveis', async () => { const { time } = await import('../src/core/clock'); expect([time(4.99999999, 30), time(5, 30), time(4.29, 30), time(3725.5), time(59.999999999, 30)]).toEqual(['00:05.00', '00:05.00', '00:04.29', '1:02:05', '01:00.00']) }) })

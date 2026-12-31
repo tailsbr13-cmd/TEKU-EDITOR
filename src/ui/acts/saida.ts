@@ -38,12 +38,15 @@ async function lost(p: Project) {
 export async function exportVideo(s: ExportSettings, srt: boolean): Promise<ExportStats | undefined> {
   const p = P(), f = FORMATS.find(x => x.id === s.format)!; player.pause(); await flush()
   const no = await lost(p); if (no.length) { st().set({ missing: no.map(a => a.id), sheet: null }); return void toast(`${no.length > 1 ? 'Faltam arquivos' : 'Falta um arquivo'} para exportar: ${no.slice(0, 3).map(a => `"${a.name}"`).join(', ')}${no.length > 3 ? ` e mais ${no.length - 3}` : ''}. Use Localizar ou exclua os clipes.`, 'erro') }
-  await askNotify(); await loadFonts(p); await loadLuts(p); let sink: ExportSink | null = null
+  if (!await askNotify()) toast('Para acompanhar a exportação fora do app, permita as notificações do TEKU EDITOR nas configurações do Android.')
+  await loadFonts(p); await loadLuts(p); let sink: ExportSink | null = null
   const stats = await runJob('Exportando', async (on, signal) => {
     sink = await openExport(p.name, f.ext, f.mime); if (!sink) throw new DOMException('', 'AbortError')
+    let first = true; const fresh = async () => { if (!first) await sink!.restart(); first = false; return sink!.writable }
     try {
-      const t0 = performance.now()
-      return await exportProject(p, s, sink.writable, (k, fps) => {
+      let t0 = performance.now()
+      return await exportProject(p, s, fresh, (k, fps, step) => {
+        if (step) { if (!k) t0 = performance.now(); return on(step, k) }
         const left = k > 0.02 ? (performance.now() - t0) / k * (1 - k) / 1000 : 0
         on(`${Math.round(k * 100)}%${fps ? ` · ${fps.toFixed(0)} quadros/s` : ''}${left > 1 ? ` · faltam ${left > 90 ? Math.ceil(left / 60) + ' min' : Math.ceil(left) + ' s'}` : ''}`, k)
       }, signal)

@@ -174,13 +174,13 @@ export async function closeProject() {
 export const plain = (e: Error) => e.name === 'QuotaExceededError' || /quota|ENOSPC|no space/i.test(e.message) ? 'Não há espaço livre suficiente neste aparelho. Libere espaço e tente de novo.' : e.name === 'NotFoundError' || /ENOENT|could not be found/i.test(e.message) ? 'Um arquivo do projeto não foi encontrado. Ele pode ter sido movido ou apagado.' : e.name === 'NotAllowedError' ? 'O sistema não deu permissão para esta ação.' : e.message || String(e)
 /** Executa uma tarefa longa com progresso, cancelamento e nova tentativa. */
 export async function runJob<T>(title: string, fn: (on: (step: string, k: number) => void, signal: AbortSignal) => Promise<T>): Promise<T | undefined> {
-  const { setBusy } = await import('../media/platform')
+  const { setBusy, tellProgress } = await import('../media/platform')
   if (st().job && !st().job!.error) { toast('Aguarde a tarefa atual terminar.', 'erro'); return }
   const ac = new AbortController(); let job: Job = { title, step: 'Iniciando', k: 0, cancel: () => ac.abort() }
   const upd = (x: Partial<Job>) => { job = { ...job, ...x }; st().set({ job }) }
   upd({}); void setBusy(true)
   let res!: (v: T | undefined) => void; const done = new Promise<T | undefined>(r => { res = r })
-  try { const r = await fn((step, k) => upd({ step, k }), ac.signal); st().set({ job: null }); res(r) }
+  try { const r = await fn((step, k) => { upd({ step, k }); tellProgress(title, step, k) }, ac.signal); st().set({ job: null }); res(r) }
   catch (e) {
     if (ac.signal.aborted || (e as Error).name === 'AbortError') { st().set({ job: null }); toast('Tarefa cancelada.'); res(undefined) }
     else {

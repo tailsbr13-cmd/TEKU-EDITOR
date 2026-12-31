@@ -50,6 +50,7 @@ async function begin(target) { const tmp = target + '.parcial', fh = await fsp.o
 const safe = n => path.join(media, path.basename(String(n)))
 ipcMain.handle('media-open', (_e, n) => begin(safe(n)))
 ipcMain.handle('write', async (_e, id, data, pos) => { const f = open.get(id); if (!f) throw new Error('Arquivo fechado'); const b = Buffer.from(data.buffer, data.byteOffset, data.byteLength); let o = 0; while (o < b.length) o += (await f.fh.write(b, o, b.length - o, pos + o)).bytesWritten })
+ipcMain.handle('reset', async (_e, id) => { const f = open.get(id); if (!f) throw new Error('Arquivo fechado'); await f.fh.truncate(0) })
 ipcMain.handle('close', async (_e, id, keep) => { const f = open.get(id); if (!f) return; open.delete(id); await f.fh.close(); if (keep) await fsp.rename(f.tmp, f.target); else await fsp.rm(f.tmp, { force: true }) })
 ipcMain.handle('media-delete', (_e, n) => fsp.rm(safe(n), { force: true }))
 ipcMain.handle('media-list', () => fsp.readdir(media))

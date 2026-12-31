@@ -11,6 +11,7 @@ import android.os.Environment;
 import android.provider.MediaStore;
 import android.util.Base64;
 import android.view.WindowManager;
+import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 import com.getcapacitor.JSObject;
@@ -126,11 +127,17 @@ public class TekuNative extends Plugin {
     @PluginMethod
     public void notify(PluginCall call) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && getPermissionState("avisos") != PermissionState.GRANTED) requestPermissionForAlias("avisos", call, "notifyReply");
-        else call.resolve();
+        else notifyReply(call);
     }
 
     @PermissionCallback
-    private void notifyReply(PluginCall call) { call.resolve(); }
+    private void notifyReply(PluginCall call) { call.resolve(new JSObject().put("ok", NotificationManagerCompat.from(getContext()).areNotificationsEnabled())); }
+
+    @PluginMethod
+    public void progress(PluginCall call) {
+        WorkService.update(getContext(), call.getString("title", ""), call.getString("text", ""), (int) Math.round(100 * call.getDouble("k", 0.0)));
+        call.resolve();
+    }
 
     @PluginMethod
     public void busy(PluginCall call) {

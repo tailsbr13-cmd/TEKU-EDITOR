@@ -18,6 +18,7 @@ export interface DesktopBridge {
   onTranscode(cb: (sec: number) => void): () => void
   cancelTranscode(): Promise<void>
   busy(on: boolean): Promise<void>
+  reset(id: number): Promise<void>
 }
 interface NativePlugin {
   saveBegin(o: { name: string; mime: string }): Promise<{ id: string }>
@@ -25,7 +26,8 @@ interface NativePlugin {
   saveEnd(o: { id: string; ok: boolean }): Promise<{ uri: string; where: string }>
   share(o: { uri: string; mime: string }): Promise<void>
   busy(o: { on: boolean }): Promise<void>
-  notify(): Promise<void>
+  progress(o: { title: string; text: string; k: number }): Promise<void>
+  notify(): Promise<{ ok: boolean }>
 }
 declare global { interface Window { tekuDesktop?: DesktopBridge } }
 
@@ -102,7 +104,7 @@ export interface SaveResult { where: string; open?: () => void; share?: () => vo
 /** Arquivo pronto dentro do aplicativo, à espera de ser copiado para a galeria ou para Downloads. */
 export interface Ready { tmp: string; name: string; ext: string; mime: string }
 /** `finish` pode ser chamado de novo se a cópia final falhar: o arquivo pronto continua guardado até dar certo. */
-export interface ExportSink { writable: WritableStream<StreamTargetChunk>; ready?: Ready; finish(onCopy?: (k: number) => void): Promise<SaveResult>; abort(): Promise<void> }
+export interface ExportSink { writable: WritableStream<StreamTargetChunk>; /** joga fora o que foi gravado e recomeça no mesmo destino */ restart(): Promise<void>; ready?: Ready; finish(onCopy?: (k: number) => void): Promise<SaveResult>; abort(): Promise<void> }
 export async function deliver(r: Ready, onCopy?: (k: number) => void): Promise<SaveResult> {
   const x = await saveBlob(await openMedia(r.tmp), `${r.name}.${r.ext}`, r.mime, onCopy)
   // no navegador o download ainda está lendo o arquivo; ele é apagado na próxima abertura do app
@@ -115,18 +117,24 @@ export async function openExport(name: string, ext: string, mime: string): Promi
   name = clean(name)
   if (desktop) {
     const f = await desktop.exportOpen(name, ext); if (!f) return null
-    return {
-      writable: new WritableStream({ write: c => desktop!.write(f.id, c.data, c.position) }),
+    const out = () => new WritableStream<StreamTargetChunk>({ write: c => desktop!.write(f.id, c.data, c.position) })
+    const sink: ExportSink = {
+      writable: out(),
+      async restart() { await desktop!.reset(f.id); sink.writable = out() },
       async finish() { await desktop!.close(f.id, true); return { where: f.path, open: () => desktop!.reveal(f.path), label: 'Mostrar na pasta' } },
       abort: () => desktop!.close(f.id, false),
     }
+    return sink
   }
-  const ready: Ready = { tmp: `export-${Date.now()}.${ext}`, name, ext, mime }, w = await mediaWriter(ready.tmp); let closed = false
-  return {
-    writable: new WritableStream({ write: c => w.write(c.data, c.position) }), ready,
+  const ready: Ready = { tmp: `export-${Date.now()}.${ext}`, name, ext, mime }; let w = await mediaWriter(ready.tmp), closed = false
+  const out = () => { const to = w; return new WritableStream<StreamTargetChunk>({ write: c => to.write(c.data, c.position) }) }
+  const sink: ExportSink = {
+    writable: out(), ready,
+    async restart() { await w.abort(); w = await mediaWriter(ready.tmp); sink.writable = out() },
     async finish(onCopy) { if (!closed) { await w.close(); closed = true } return deliver(ready, onCopy) },
     abort: () => w.abort(),
   }
+  return sink
 }
 export async function saveBlob(blob: Blob, filename: string, mime: string, onProgress?: (k: number) => void): Promise<SaveResult> {
   const dot = filename.lastIndexOf('.')
@@ -164,8 +172,14 @@ const b64 = (b: Blob) => new Promise<string>((res, rej) => {
   const r = new FileReader(); r.onload = () => res((r.result as string).split(',')[1] ?? ''); r.onerror = () => rej(r.error); r.readAsDataURL(b)
 })
 
-/** No Android 13 ou mais novo, pede uma única vez para mostrar o andamento das tarefas com o aplicativo em segundo plano. */
-export async function askNotify() { if (!isAndroid) return; try { if (localStorage.getItem('teku-aviso')) return; localStorage.setItem('teku-aviso', '1'); await Native.notify() } catch { /* sem o aviso, tudo continua funcionando */ } }
+/** No Android 13 ou mais novo, pede para mostrar o andamento com o aplicativo em segundo plano. Depois de duas recusas o próprio Android não pergunta mais. Responde falso uma única vez, para a dica aparecer só uma vez. */
+export async function askNotify() {
+  if (!isAndroid) return true
+  try { const { ok } = await Native.notify(); if (ok || localStorage.getItem('teku-aviso-dica')) return true; localStorage.setItem('teku-aviso-dica', '1'); return false } catch { return true }
+}
+let told = 0
+/** Leva o andamento à notificação, no máximo uma vez por segundo. */
+export function tellProgress(title: string, text: string, k: number) { if (!isAndroid || Date.now() - told < 1000) return; told = Date.now(); void Native.progress({ title, text, k }).catch(() => {}) }
 let lock: WakeLockSentinel | null = null
 /** Mantém o aparelho acordado durante tarefas longas. */
 export async function setBusy(on: boolean) {

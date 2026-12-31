@@ -34,4 +34,4 @@ export function Modal({ title, onClose, children, wide }: { title: string; onClo
   useEffect(() => { const old = document.activeElement as HTMLElement | null; ref.current?.focus(); const k = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }; addEventListener('keydown', k, true); return () => { removeEventListener('keydown', k, true); old?.focus?.() } }, [])
   return <div className="veil" onPointerDown={e => e.target === e.currentTarget && onClose()}><div className={`modal ${wide ? 'wide' : ''}`} role="dialog" aria-modal aria-label={title} tabIndex={-1} ref={ref}><header><h2>{title}</h2><button className="ic" onClick={onClose} aria-label="Fechar"><X /></button></header><div className="modal-b">{children}</div></div></div>
 }
-export const time = (t: number, fps = 0) => { t = Math.max(0, t); const m = Math.floor(t / 60), s = Math.floor(t % 60), h = Math.floor(m / 60); const b = `${h ? h + ':' : ''}${String(m % 60).padStart(2, '0')}:${String(s).padStart(2, '0')}`; return fps ? `${b}.${String(Math.floor((t % 1) * 100 + 1e-6)).padStart(2, '0')}` : b }
+export { time } from '../core/clock'
