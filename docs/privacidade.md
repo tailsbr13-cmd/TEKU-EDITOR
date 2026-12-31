@@ -32,4 +32,4 @@ O aplicativo não coleta dados de ninguém, incluindo crianças.
 
 ## Contato
 
-Dúvidas sobre privacidade: **CONTATO-A-DEFINIR**
+Dúvidas sobre privacidade: [jadensolutions33@gmail.com](mailto:jadensolutions33@gmail.com)
